@@ -16,6 +16,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         // جسر التنزيل الوحيد: قناة أوامر وقناة أحداث للتقدّم.
         YtdlpPlugin(this, flutterEngine.dartExecutor.binaryMessenger).register()
+        // قناة تحديث التطبيق: تنزيل الـAPK في خدمة أمامية بتقدّم حقيقي.
+        UpdatePlugin(this, flutterEngine.dartExecutor.binaryMessenger).register()
 
         shareChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,

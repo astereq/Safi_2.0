@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
 import 'ytdlp_service.dart';
 
 /// نسخة جديدة موجودة على GitHub.
@@ -110,6 +112,76 @@ class UpdateService {
       return await response.transform(utf8.decoder).join();
     } finally {
       client.close(force: true);
+    }
+  }
+}
+
+/// تقدّم تنزيل نسخة التحديث زي ما الخدمة الأمامية بتقوله.
+class ApkUpdateState {
+  const ApkUpdateState({
+    required this.phase,
+    required this.downloaded,
+    required this.total,
+    this.error,
+  });
+
+  /// idle · downloading · installing · permission · done · failed
+  final String phase;
+  final int downloaded;
+  final int total;
+  final String? error;
+
+  /// نسبة من ٠ لـ١، أو null لو الحجم الكلي مش معروف لسه.
+  double? get fraction => total > 0 ? (downloaded / total).clamp(0.0, 1.0) : null;
+
+  bool get running => phase == 'downloading';
+
+  bool get finished =>
+      phase == 'installing' || phase == 'permission' || phase == 'done' || phase == 'failed';
+}
+
+/// تنزيل نسخة التحديث عن طريق خدمة أندرويد الأمامية.
+///
+/// التنزيل مش في Dart: الخدمة بتنزّل في الخلفية بإشعار تقدّم، والواجهة بتسأل
+/// عن الحالة كل نص ثانية وتعرض النسبة. كده التنزيل بيكمّل لو المستخدم خرج من
+/// التطبيق أو قفل الشاشة.
+class ApkUpdateDownloader {
+  static const MethodChannel _channel = MethodChannel('safi/update');
+
+  Future<bool> start(String url) async {
+    try {
+      return await _channel.invokeMethod<bool>('start', {'url': url}) ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<ApkUpdateState?> state() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, Object?>('state');
+      if (raw == null) return null;
+      return ApkUpdateState(
+        phase: (raw['phase'] as String?) ?? 'idle',
+        downloaded: (raw['downloaded'] as num?)?.toInt() ?? 0,
+        total: (raw['total'] as num?)?.toInt() ?? 0,
+        error: raw['error'] as String?,
+      );
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  Future<void> cancel() async {
+    try {
+      await _channel.invokeMethod<bool>('cancel');
+    } on PlatformException {
+      // مفيش تنزيل شغّال أصلًا.
+    } on MissingPluginException {
+      // مش أندرويد.
     }
   }
 }

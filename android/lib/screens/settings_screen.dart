@@ -30,6 +30,7 @@ class SettingsScreen extends StatelessWidget {
     required this.updateInfo,
     required this.updateError,
     required this.installingUpdate,
+    this.updateProgress,
     required this.onCheckUpdate,
     required this.onInstallUpdate,
   });
@@ -54,6 +55,8 @@ class SettingsScreen extends StatelessWidget {
   final UpdateInfo? updateInfo;
   final String? updateError;
   final bool installingUpdate;
+  /// نسبة تنزيل التحديث (٠ لـ١) لما يكون شغّال.
+  final double? updateProgress;
   final Future<void> Function() onCheckUpdate;
   final Future<void> Function() onInstallUpdate;
 
@@ -288,6 +291,7 @@ class SettingsScreen extends StatelessWidget {
               info: updateInfo,
               error: updateError,
               installing: installingUpdate,
+              progress: updateProgress,
               onCheck: onCheckUpdate,
               onInstall: onInstallUpdate,
             ),
@@ -381,6 +385,7 @@ class _UpdateRow extends StatelessWidget {
     required this.info,
     required this.error,
     required this.installing,
+    required this.progress,
     required this.onCheck,
     required this.onInstall,
   });
@@ -390,6 +395,7 @@ class _UpdateRow extends StatelessWidget {
   final UpdateInfo? info;
   final String? error;
   final bool installing;
+  final double? progress;
   final Future<void> Function() onCheck;
   final Future<void> Function() onInstall;
 
@@ -459,7 +465,40 @@ class _UpdateRow extends StatelessWidget {
                     'فيه إصدار جديد · \u2066${formatBytes(info!.sizeBytes)}\u2069',
                     style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: SafiColors.gold),
                   ),
-                  const SizedBox(height: 8),
+                  if (installing) ...[
+                    // النسبة الحقيقية من الخدمة، مش شريط وهمي: بتتحرك مع
+                    // التنزيل الفعلي في الخلفية.
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 7,
+                        backgroundColor: Colors.white.withValues(alpha: 0.08),
+                        valueColor: const AlwaysStoppedAnimation<Color>(SafiColors.gold),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Text(
+                          progress == null ? 'بيبدأ…' : '\u2066${(progress! * 100).round()}%\u2069',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: SafiColors.gold,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const Expanded(
+                          child: Text(
+                            'التنزيل بيكمّل لو خرجت من التطبيق',
+                            style: TextStyle(fontSize: 10, color: SafiColors.muted),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   SizedBox(
                     height: 34,
                     child: FilledButton(

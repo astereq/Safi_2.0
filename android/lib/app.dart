@@ -87,6 +87,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   UpdateInfo? _updateInfo;
   String? _updateError;
   bool _installingUpdate = false;
+  /// نسبة تنزيل التحديث (٠ لـ١) لما يكون شغّال، وnull في أي وقت تاني.
+  double? _updateProgress;
+  Timer? _updatePoll;
+  final ApkUpdateDownloader _updateDownloader = ApkUpdateDownloader();
 
   @override
   void initState() {
@@ -151,6 +155,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _progressSub?.cancel();
     _demoTimer?.cancel();
+    _updatePoll?.cancel();
     super.dispose();
   }
 
@@ -828,22 +833,55 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     });
   }
 
+  /// تنزيل نسخة التحديث وتثبيتها.
+  ///
+  /// التنزيل نفسه في خدمة أندرويد أمامية (عشان يكمّل لو المستخدم خرج من
+  /// التطبيق، وبإشعار فيه النسبة). هنا بنسأل عن الحالة كل نص ثانية ونعرض
+  /// النسبة في شاشة الإعدادات، ولما الخدمة تخلص بنكمّل بنفس رسائل زمان.
   Future<void> _installUpdate() async {
     final info = _updateInfo;
     if (info == null || _installingUpdate) return;
-    setState(() => _installingUpdate = true);
-    final status = await _service.installApk(info.downloadUrl);
+    final started = await _updateDownloader.start(info.downloadUrl);
     if (!mounted) return;
-    setState(() => _installingUpdate = false);
-    switch (status) {
-      case 'installing':
-        _snack('التثبيت بدأ، اتبع الشاشة.');
-      case 'permission':
-        // النظام بيفتح شاشة السماح بنفسه، والتثبيت بيكمّل أول ما نرجع.
-        _snack('اسمح لـ Safi بتثبيت التطبيقات، والتثبيت هيكمّل لوحده أول ما ترجع.');
-      default:
-        _snack('مش قادر أنزّل التحديث. جرّب من صفحة التحميل.');
+    if (!started) {
+      _snack('مش قادر أبدأ تنزيل التحديث. جرّب من صفحة التحميل.');
+      return;
     }
+    setState(() {
+      _installingUpdate = true;
+      _updateProgress = 0;
+    });
+    _updatePoll?.cancel();
+    _updatePoll = Timer.periodic(const Duration(milliseconds: 500), (timer) async {
+      final state = await _updateDownloader.state();
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (state == null) return;
+      if (state.running) {
+        setState(() => _updateProgress = state.fraction);
+        return;
+      }
+      if (!state.finished) return;
+      timer.cancel();
+      _updatePoll = null;
+      setState(() {
+        _installingUpdate = false;
+        _updateProgress = null;
+      });
+      switch (state.phase) {
+        case 'installing':
+          _snack('التثبيت بدأ، اتبع الشاشة.');
+        case 'permission':
+          // النظام بيفتح شاشة السماح بنفسه، والتثبيت بيكمّل أول ما نرجع.
+          _snack('اسمح لـ Safi بتثبيت التطبيقات، والتثبيت هيكمّل لوحده أول ما ترجع.');
+        case 'done':
+          _snack('التحديث جاهز.');
+        default:
+          _snack(state.error ?? 'مش قادر أنزّل التحديث. جرّب من صفحة التحميل.');
+      }
+    });
   }
 
   void _clearHistory() {
@@ -939,6 +977,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 updateInfo: _updateInfo,
                 updateError: _updateError,
                 installingUpdate: _installingUpdate,
+                updateProgress: _updateProgress,
                 onCheckUpdate: _checkForUpdate,
                 onInstallUpdate: _installUpdate,
                 engineVersion: _engineVersion,

@@ -62,6 +62,13 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- خدمة تنزيل نسخة التحديث: نفس الفكرة، بس للـAPK نفسه. عشان التنزيل
+             يكمّل لو المستخدم خرج من التطبيق، والإشعار بيوري النسبة. -->
+        <service
+            android:name=".UpdateDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
