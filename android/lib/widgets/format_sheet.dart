@@ -6,6 +6,11 @@ import '../services/download_options.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 
+/// شيت اختيار الجودة، بأسلوب «زجاج».
+///
+/// العرض بس اللي اتغيّر: مفتاح فيديو/صوت فوق، كل خيار في صف بيقول هو إيه وحجمه
+/// المتوقع، والخيار المختار معلّم بوضوح، وزرار تأكيد واحد تحت.
+/// القيم اللي بتتبعت للمحرك (`formatId` والأرقام) زي ما هي بالظبط.
 Future<void> showFormatSheet({
   required BuildContext context,
   required MediaInfo media,
@@ -22,6 +27,10 @@ Future<void> showFormatSheet({
       : video.isNotEmpty
           ? video.first
           : (audio.isNotEmpty ? audio.first : null);
+
+  // الخيار اللي التاب بيعرضه دلوقتي.
+  FormatKind tab = selected?.kind ?? (video.isNotEmpty ? FormatKind.video : FormatKind.audio);
+  final hasBoth = video.isNotEmpty && audio.isNotEmpty;
 
   // خيارات إضافية بتتبني في دوال نقية في download_options.dart.
   SubtitleChoice subtitle = SubtitleChoice.none;
@@ -56,11 +65,17 @@ Future<void> showFormatSheet({
               : (trimError == null && fromSeconds != null && toSeconds != null
                   ? '${fromController.text.trim()} → ${toController.text.trim()}'
                   : 'ناقص');
+          final shown = tab == FormatKind.audio ? audio : video;
+
           return Container(
-            decoration: const BoxDecoration(
-              color: Color(0xF7141615),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-              border: Border(top: BorderSide(color: Color(0xFF2E3034))),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF17140E), Color(0xFF0B0C0E)],
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+              ),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+              border: Border.all(color: SafiColors.edge),
             ),
             child: SafeArea(
               top: false,
@@ -69,283 +84,244 @@ Future<void> showFormatSheet({
                   maxHeight: MediaQuery.of(context).size.height * 0.86,
                 ),
                 child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(height: 8),
-                  Container(
-                    width: 38,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF3A3D42),
-                      borderRadius: BorderRadius.circular(99),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(height: 8),
+                    Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 64,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(8),
-                            gradient: const RadialGradient(
-                              center: Alignment(-0.6, -0.6),
-                              radius: 1.3,
-                              colors: [Color(0xFF2B3A5C), Color(0xFF101521)],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                media.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                [formatDuration(media.durationSeconds), media.source].where((p) => p.isNotEmpty).join(' · '),
-                                style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(Icons.close, size: 16, color: SafiColors.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Divider(height: 1, color: SafiColors.line),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('تنزيل بصيغة', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                        Text(
-                          '${shortenFolder(folders.video)} · ${shortenFolder(folders.audio)}',
-                          style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (audio.isNotEmpty) ...[
-                    const _SectionLabel(text: 'صوت'),
-                    _TileGrid(
-                      options: audio,
-                      selected: selected,
-                      onTap: (option) => setSheetState(() => selected = option),
-                    ),
-                  ],
-                  if (video.isNotEmpty) ...[
-                    const _SectionLabel(text: 'فيديو · MP4'),
-                    _TileGrid(
-                      options: video,
-                      selected: selected,
-                      onTap: (option) => setSheetState(() => selected = option),
-                    ),
-                  ],
-                  const Divider(height: 1, color: SafiColors.line),
-                  InkWell(
-                    onTap: () => setSheetState(() => extrasOpen = !extrasOpen),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    const SizedBox(height: 12),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 12, 12),
                       child: Row(
                         children: [
-                          Icon(
-                            extrasOpen ? Icons.expand_less : Icons.expand_more,
-                            size: 18,
-                            color: SafiColors.muted,
-                          ),
-                          const SizedBox(width: 6),
-                          const Expanded(
-                            child: Text('ترجمة الفيديو',
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                          ),
-                          Text(
-                            subtitle == SubtitleChoice.none
-                                ? 'بدون'
-                                : subtitle.label + (embedSubs ? ' · مثبّتة' : ''),
-                            style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (extrasOpen) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final choice in SubtitleChoice.values)
-                            InkWell(
-                              onTap: () => setSheetState(() => subtitle = choice),
-                              borderRadius: BorderRadius.circular(99),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                                decoration: BoxDecoration(
-                                  color: subtitle == choice ? SafiColors.goldDim : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(99),
-                                  border: Border.all(
-                                    color: subtitle == choice
-                                        ? const Color(0x80FFC61A)
-                                        : SafiColors.line,
-                                  ),
-                                ),
-                                child: Text(
-                                  choice.label,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: subtitle == choice ? FontWeight.w800 : FontWeight.w400,
-                                    color: subtitle == choice ? SafiColors.gold : SafiColors.muted,
-                                  ),
-                                ),
+                          Container(
+                            width: 64,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(SafiRadius.small),
+                              gradient: const RadialGradient(
+                                center: Alignment(-0.6, -0.6),
+                                radius: 1.3,
+                                colors: [Color(0xFF2B3A5C), Color(0xFF101521)],
                               ),
                             ),
+                            child: const Icon(Icons.play_arrow_rounded,
+                                size: 22, color: Colors.white70),
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  media.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: SafiText.cardTitle,
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  [formatDuration(media.durationSeconds), media.source]
+                                      .where((part) => part.isNotEmpty)
+                                      .join(' · '),
+                                  style: SafiText.meta,
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: const Icon(Icons.close_rounded, size: 18, color: SafiColors.muted),
+                          ),
                         ],
                       ),
                     ),
-                    if (subtitle != SubtitleChoice.none)
+                    if (hasBoth)
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 0, 16, 4),
-                        child: Row(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                        child: _ModeSwitch(
+                          audio: tab == FormatKind.audio,
+                          onChanged: (isAudio) => setSheetState(() {
+                            tab = isAudio ? FormatKind.audio : FormatKind.video;
+                            final list = isAudio ? audio : video;
+                            // اختيار افتراضي لأول خيار في التاب اللي اتفتح،
+                            // عشان زرار التأكيد مايبقاش فاضي.
+                            if (list.isNotEmpty &&
+                                (selected == null || selected!.kind != (isAudio ? FormatKind.audio : FormatKind.video))) {
+                              selected = list.first;
+                            }
+                          }),
+                        ),
+                      ),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(
-                              child: Text(
-                                'ثبّتها جوّه الفيديو بـffmpeg بدل ملف منفصل',
-                                style: const TextStyle(fontSize: 10.5, height: 1.5, color: SafiColors.muted),
+                            for (final option in shown)
+                              _OptionRow(
+                                option: option,
+                                selected: option.id == selected?.id,
+                                onTap: () => setSheetState(() => selected = option),
+                              ),
+                            if (shown.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 18),
+                                child: Text(
+                                  tab == FormatKind.audio
+                                      ? 'مفيش صوت منفصل للرابط ده، جرّب تبويب الفيديو.'
+                                      : 'مفيش فيديو للرابط ده، جرّب تبويب الصوت.',
+                                  textAlign: TextAlign.center,
+                                  style: SafiText.meta,
+                                ),
+                              ),
+                            const SizedBox(height: 6),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 2),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.folder_outlined, size: 13, color: SafiColors.muted),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'الفيديو: ${shortenFolder(folders.video)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: SafiText.meta.copyWith(fontSize: 10.5),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            Switch(
-                              value: embedSubs,
-                              onChanged: (value) => setSheetState(() => embedSubs = value),
-                              activeThumbColor: const Color(0xFF161616),
-                              activeTrackColor: SafiColors.gold,
-                              inactiveThumbColor: Colors.white,
-                              inactiveTrackColor: const Color(0xFF33363B),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.folder_outlined, size: 13, color: SafiColors.muted),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'الصوت: ${shortenFolder(folders.audio)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: SafiText.meta.copyWith(fontSize: 10.5),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
+                            const _Divider(),
+                            _ExpandRow(
+                              open: extrasOpen,
+                              title: 'ترجمة الفيديو',
+                              value: subtitle == SubtitleChoice.none
+                                  ? 'بدون'
+                                  : subtitle.label + (embedSubs ? ' · مثبّتة' : ''),
+                              onTap: () => setSheetState(() => extrasOpen = !extrasOpen),
+                            ),
+                            if (extrasOpen) ...[
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final choice in SubtitleChoice.values)
+                                    _Chip(
+                                      label: choice.label,
+                                      active: subtitle == choice,
+                                      onTap: () => setSheetState(() => subtitle = choice),
+                                    ),
+                                ],
+                              ),
+                              if (subtitle != SubtitleChoice.none)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          'ثبّتها جوّه الفيديو بـffmpeg بدل ملف منفصل',
+                                          style: SafiText.meta,
+                                        ),
+                                      ),
+                                      Switch(
+                                        value: embedSubs,
+                                        onChanged: (value) => setSheetState(() => embedSubs = value),
+                                        activeThumbColor: const Color(0xFF14100A),
+                                        activeTrackColor: SafiColors.gold,
+                                        inactiveThumbColor: Colors.white,
+                                        inactiveTrackColor: Colors.white.withValues(alpha: 0.14),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                            const _Divider(),
+                            _ExpandRow(
+                              open: trimOpen,
+                              title: 'جزء محدد من الفيديو',
+                              value: trimSummary,
+                              onTap: () => setSheetState(() => trimOpen = !trimOpen),
+                            ),
+                            if (trimOpen) ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: _TimeField(
+                                      label: 'من',
+                                      controller: fromController,
+                                      onChanged: (_) => setSheetState(() {}),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: _TimeField(
+                                      label: 'إلى',
+                                      controller: toController,
+                                      onChanged: (_) => setSheetState(() {}),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Text(
+                                  trimError ?? 'بصيغة mm:ss. سيبهم فاضيين لو عايز الفيديو كله.',
+                                  style: SafiText.meta.copyWith(
+                                    color: trimError == null ? SafiColors.muted : const Color(0xFFFCA5A5),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
-                  ],
-                  const Divider(height: 1, color: SafiColors.line),
-                  InkWell(
-                    onTap: () => setSheetState(() => trimOpen = !trimOpen),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                      child: Row(
-                        children: [
-                          Icon(
-                            trimOpen ? Icons.expand_less : Icons.expand_more,
-                            size: 18,
-                            color: SafiColors.muted,
-                          ),
-                          const SizedBox(width: 6),
-                          const Expanded(
-                            child: Text('جزء محدد من الفيديو',
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                          ),
-                          Text(
-                            trimSummary,
-                            style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (trimOpen) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _TimeField(
-                              label: 'من',
-                              controller: fromController,
-                              onChanged: (_) => setSheetState(() {}),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _TimeField(
-                              label: 'إلى',
-                              controller: toController,
-                              onChanged: (_) => setSheetState(() {}),
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: Text(
-                        trimError ?? 'بصيغة mm:ss. سيبهم فاضيين لو عايز الفيديو كله.',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          height: 1.5,
-                          color: trimError == null ? SafiColors.muted : const Color(0xFFFCA5A5),
-                        ),
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                      child: _ConfirmButton(
+                        option: selected,
+                        onTap: selected == null || trimError != null
+                            ? null
+                            : () {
+                                final option = selected!;
+                                final extras = <DownloadOption>[
+                                  ...subtitleOptions(subtitle, embed: embedSubs),
+                                  if (fromSeconds != null && toSeconds != null && trimError == null)
+                                    ...trimOptions(fromSeconds, toSeconds),
+                                ];
+                                Navigator.of(context).pop();
+                                onStart(option, extras);
+                              },
                       ),
                     ),
                   ],
-                        ],
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: selected == null || trimError != null
-                                ? null
-                                : () {
-                                    final option = selected!;
-                                    final extras = <DownloadOption>[
-                                      ...subtitleOptions(subtitle, embed: embedSubs),
-                                      if (fromSeconds != null &&
-                                          toSeconds != null &&
-                                          trimError == null)
-                                        ...trimOptions(fromSeconds, toSeconds),
-                                    ];
-                                    Navigator.of(context).pop();
-                                    onStart(option, extras);
-                                  },
-                            style: FilledButton.styleFrom(
-                              backgroundColor: SafiColors.gold,
-                              foregroundColor: const Color(0xFF161616),
-                              minimumSize: const Size.fromHeight(46),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            ),
-                            icon: const Icon(Icons.file_download_outlined, size: 18),
-                            label: Text(
-                              selected == null
-                                  ? 'تنزيل'
-                                  : 'تنزيل · ${selected!.sizeBytes == null ? selected!.label : formatBytes(selected!.sizeBytes)}',
-                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
                 ),
               ),
             ),
@@ -357,6 +333,298 @@ Future<void> showFormatSheet({
     fromController.dispose();
     toController.dispose();
   });
+}
+
+/// مفتاح فيديو / صوت.
+class _ModeSwitch extends StatelessWidget {
+  const _ModeSwitch({required this.audio, required this.onChanged});
+
+  final bool audio;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(SafiRadius.chip),
+        border: Border.all(color: SafiColors.edge),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _ModeTab(
+              label: 'فيديو',
+              icon: Icons.movie_outlined,
+              active: !audio,
+              onTap: () => onChanged(false),
+            ),
+          ),
+          Expanded(
+            child: _ModeTab(
+              label: 'صوت',
+              icon: Icons.music_note_rounded,
+              active: audio,
+              onTap: () => onChanged(true),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ModeTab extends StatelessWidget {
+  const _ModeTab({
+    required this.label,
+    required this.icon,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? SafiColors.gold.withValues(alpha: 0.18) : Colors.transparent,
+          borderRadius: BorderRadius.circular(SafiRadius.chip),
+          border: active ? Border.all(color: SafiColors.gold.withValues(alpha: 0.5)) : null,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 15, color: active ? SafiColors.gold : SafiColors.muted),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: active ? SafiColors.gold : SafiColors.muted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// صف خيار واحد: هو إيه، وحجمه المتوقع، والخيار المختار معلّم بدايرة ذهب.
+class _OptionRow extends StatelessWidget {
+  const _OptionRow({required this.option, required this.selected, required this.onTap});
+
+  final FormatOption option;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = option.sizeBytes;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(SafiRadius.small),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+        decoration: BoxDecoration(
+          color: selected ? SafiColors.gold.withValues(alpha: 0.12) : Colors.white.withValues(alpha: 0.045),
+          borderRadius: BorderRadius.circular(SafiRadius.small),
+          border: Border.all(
+            color: selected ? SafiColors.gold.withValues(alpha: 0.55) : SafiColors.edge,
+            width: selected ? 1.4 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: selected ? SafiColors.gold : Colors.transparent,
+                border: Border.all(
+                  color: selected ? SafiColors.gold : SafiColors.muted.withValues(alpha: 0.6),
+                  width: 1.5,
+                ),
+              ),
+              child: selected
+                  ? const Icon(Icons.check_rounded, size: 13, color: Color(0xFF14100A))
+                  : null,
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    option.label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: selected ? SafiColors.gold : SafiColors.text,
+                    ),
+                  ),
+                  if (option.sub.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(option.sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: SafiText.meta),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              size != null && size > 0 ? formatBytes(size) : 'الحجم غير معروف',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: selected ? SafiColors.gold : SafiColors.muted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// زرار التأكيد: بيقول الخيار والحجم قبل ما تنزّل.
+class _ConfirmButton extends StatelessWidget {
+  const _ConfirmButton({required this.option, required this.onTap});
+
+  final FormatOption? option;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    final label = option == null
+        ? 'تنزيل'
+        : 'تنزيل · ${option!.label}${option!.sizeBytes != null && option!.sizeBytes! > 0 ? ' · ${formatBytes(option!.sizeBytes)}' : ''}';
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(SafiRadius.small),
+      child: Container(
+        height: 48,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: enabled ? SafiColors.gold : SafiColors.gold.withValues(alpha: 0.28),
+          borderRadius: BorderRadius.circular(SafiRadius.small),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.file_download_outlined,
+                size: 19, color: enabled ? const Color(0xFF14100A) : const Color(0x9914100A)),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: enabled ? const Color(0xFF14100A) : const Color(0x9914100A),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Divider extends StatelessWidget {
+  const _Divider();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Container(height: 1, color: Colors.white.withValues(alpha: 0.06)),
+      );
+}
+
+class _ExpandRow extends StatelessWidget {
+  const _ExpandRow({
+    required this.open,
+    required this.title,
+    required this.value,
+    required this.onTap,
+  });
+
+  final bool open;
+  final String title;
+  final String value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(SafiRadius.small),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+        child: Row(
+          children: [
+            Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                size: 18, color: SafiColors.muted),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(title, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+            ),
+            Text(value, style: SafiText.meta),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip({required this.label, required this.active, required this.onTap});
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? SafiColors.gold.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(SafiRadius.chip),
+          border: Border.all(
+            color: active ? SafiColors.gold.withValues(alpha: 0.5) : SafiColors.edge,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+            color: active ? SafiColors.gold : SafiColors.muted,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// حقل وقت بصيغة mm:ss.
@@ -387,86 +655,13 @@ class _TimeField extends StatelessWidget {
         hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF5A5F66)),
         contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(9),
-          borderSide: const BorderSide(color: SafiColors.line),
+          borderRadius: BorderRadius.circular(SafiRadius.small),
+          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(9),
+          borderRadius: BorderRadius.circular(SafiRadius.small),
           borderSide: const BorderSide(color: SafiColors.gold),
         ),
-      ),
-    );
-  }
-}
-
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel({required this.text});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: Align(
-        alignment: Alignment.centerRight,
-        child: Text(text, style: const TextStyle(fontSize: 11, color: SafiColors.muted)),
-      ),
-    );
-  }
-}
-
-class _TileGrid extends StatelessWidget {
-  const _TileGrid({required this.options, required this.selected, required this.onTap});
-
-  final List<FormatOption> options;
-  final FormatOption? selected;
-  final ValueChanged<FormatOption> onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: GridView.count(
-        crossAxisCount: 3,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        childAspectRatio: 2.05,
-        children: [
-          for (final option in options)
-            InkWell(
-              onTap: () => onTap(option),
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: option.id == selected?.id ? SafiColors.goldDim : const Color(0xFF191A1D),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: option.id == selected?.id ? SafiColors.gold : SafiColors.line,
-                  ),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      option.label,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: option.id == selected?.id ? SafiColors.gold : SafiColors.text,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      option.sizeBytes != null ? formatBytes(option.sizeBytes) : option.sub,
-                      style: const TextStyle(fontSize: 9.5, color: SafiColors.muted),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }
