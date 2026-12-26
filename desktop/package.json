@@ -1,7 +1,7 @@
 {
   "name": "safi-downloader",
   "productName": "Safi",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Safi — a clean desktop downloader for video and audio, built on yt-dlp. No ads, no trackers.",
   "license": "MIT",

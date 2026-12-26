@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/app_theme.dart';
 
+/// شريط البحث: حبّة واحدة، حلقة ذهب رفيعة، ووهج خفيف تحتها.
 class SearchField extends StatefulWidget {
   const SearchField({
     super.key,
@@ -45,13 +46,16 @@ class _SearchFieldState extends State<SearchField> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 52,
+      height: 54,
       margin: const EdgeInsets.symmetric(horizontal: 18),
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      padding: const EdgeInsets.fromLTRB(8, 0, 4, 0),
       decoration: BoxDecoration(
-        color: const Color(0xE6121214),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: SafiColors.line),
+        color: Colors.white.withValues(alpha: 0.055),
+        borderRadius: BorderRadius.circular(SafiRadius.chip),
+        border: Border.all(color: SafiColors.gold.withValues(alpha: 0.34)),
+        boxShadow: [
+          BoxShadow(color: SafiColors.gold.withValues(alpha: 0.10), blurRadius: 26, offset: const Offset(0, 8)),
+        ],
       ),
       child: Row(
         children: [
@@ -59,18 +63,18 @@ class _SearchFieldState extends State<SearchField> {
             onTap: widget.busy ? null : _submit,
             borderRadius: BorderRadius.circular(999),
             child: Container(
-              width: 38,
-              height: 38,
+              width: 40,
+              height: 40,
               decoration: const BoxDecoration(color: SafiColors.gold, shape: BoxShape.circle),
               child: widget.busy
                   ? const Padding(
-                      padding: EdgeInsets.all(11),
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF141414)),
+                      padding: EdgeInsets.all(12),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF14100A)),
                     )
-                  : const Icon(Icons.search, size: 20, color: Color(0xFF141414)),
+                  : const Icon(Icons.arrow_back_rounded, size: 20, color: Color(0xFF14100A)),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 10),
           Expanded(
             child: TextField(
               controller: _controller,
@@ -83,14 +87,14 @@ class _SearchFieldState extends State<SearchField> {
               decoration: const InputDecoration(
                 isDense: true,
                 border: InputBorder.none,
-                hintText: 'ابحث أو الصق رابط التنزيل',
-                hintStyle: TextStyle(color: Color(0xFF6F7278), fontSize: 13),
+                hintText: 'الصق رابط أو ابحث',
+                hintStyle: TextStyle(color: Color(0xFF7C7770), fontSize: 13),
               ),
             ),
           ),
           IconButton(
             onPressed: _paste,
-            icon: const Icon(Icons.content_paste_outlined, size: 18, color: SafiColors.muted),
+            icon: const Icon(Icons.content_paste_rounded, size: 18, color: SafiColors.muted),
             tooltip: 'لصق',
           ),
         ],

@@ -178,6 +178,8 @@ jobs:
             echo "### APK mode: full (yt-dlp + ffmpeg bundled)" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "suffix=ui-only" >> "$GITHUB_OUTPUT"
+            # علامة بتسافر مع الـartifact: publish.yml بيرفض ينشر لو لقاها.
+            echo "This APK was built without the download engine." > build/ui-only.flag
             echo "### APK mode: UI-only (engine dependencies disabled after a failed build)" >> "$GITHUB_STEP_SUMMARY"
             echo "The app installs and runs; downloads will report that the engine is missing." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -228,9 +230,19 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: safi-apk-${{ steps.mode.outputs.suffix }}
-          path: android/build/app/outputs/flutter-apk/*.apk
+          path: |
+            android/build/app/outputs/flutter-apk/*.apk
+            android/build/ui-only.flag
           if-no-files-found: error
           retention-days: 30
+
+      # نسخة من غير محرك ممنوع تبقى «أحدث نسخة». الخطوة دي بتفشّل الـrun نفسه،
+      # فـpublish.yml (اللي بيشتغل بس على بناء ناجح) مابيوصلهاش الخبر أصلًا.
+      - name: Refuse to publish a build without the engine
+        if: steps.mode.outputs.suffix == 'ui-only'
+        run: |
+          echo "::error title=UI-only APK::the download engine failed to build, so this run must not publish"
+          exit 1
 
       - name: Attach APK to the release
         if: startsWith(github.ref, 'refs/tags/v')

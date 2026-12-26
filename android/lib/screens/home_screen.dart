@@ -54,100 +54,118 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _Tabs(
-            onSearch: onSearch,
-            onYouTube: () => onOpenSite('https://www.youtube.com'),
-            onMusic: onAudioMode,
-            onMore: onMore,
-          ),
-          const SizedBox(height: 18),
-          const Text(
-            'Safi',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 46,
-              fontWeight: FontWeight.w900,
-              letterSpacing: -1.5,
-              color: SafiColors.gold,
-              height: 1,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'صافي · تنزيل نضيف من غير إعلانات',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, color: SafiColors.muted),
-          ),
-          const SizedBox(height: 18),
-          SearchField(
-            onSubmitted: onFetch,
-            onChanged: onUrlChanged,
-            busy: probing,
-          ),
-          if (isDemo || kIsWeb) const _DemoBanner(),
-          if (error != null) _ErrorBox(message: error!),
-          if (searching)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(18, 16, 18, 0),
+    return SafiBackground(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
               child: Row(
                 children: [
-                  SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: SafiColors.gold),
+                  Flexible(
+                    child: Text('صافي',
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: SafiText.title),
                   ),
-                  SizedBox(width: 8),
-                  Text('بيدوّر…', style: TextStyle(fontSize: 11.5, color: SafiColors.muted)),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: SafiColors.gold.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      '1.0',
+                      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: SafiColors.gold),
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    onPressed: onMore,
+                    icon: const Icon(Icons.settings_outlined, size: 20, color: SafiColors.muted),
+                    tooltip: 'الإعدادات',
+                  ),
                 ],
               ),
             ),
-          if (!searching && searchResults.isNotEmpty)
-            SearchResultsList(results: searchResults, onPick: onPickResult),
-          const SizedBox(height: 18),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 18),
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: Text('عرض المواقع', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: SafiColors.muted)),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 0, 18, 0),
+              child: Text('حمّل اللي تحبه، بجودتك.', style: SafiText.meta),
             ),
-          ),
-          const SizedBox(height: 10),
-          SiteRow(onOpen: onOpenSite, onMore: onMore),
-          if (media != null)
-            MediaCard(
-              media: media!,
-              onChooseQuality: () => showFormatSheet(
-                context: context,
-                media: media!,
-                folder: folder,
-                folders: folders,
-                onStart: onStartDownload,
+            const SizedBox(height: 14),
+            _Tabs(
+              onSearch: onSearch,
+              onYouTube: () => onOpenSite('https://www.youtube.com'),
+              onMusic: onAudioMode,
+              onMore: onMore,
+            ),
+            const SizedBox(height: 16),
+            SearchField(
+              onSubmitted: onFetch,
+              onChanged: onUrlChanged,
+              busy: probing,
+            ),
+            if (isDemo || kIsWeb) const _DemoBanner(),
+            if (error != null) _ErrorBox(message: error!),
+            if (searching)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(18, 16, 18, 0),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: SafiColors.gold),
+                    ),
+                    SizedBox(width: 8),
+                    Text('بيدوّر…', style: TextStyle(fontSize: 11.5, color: SafiColors.muted)),
+                  ],
+                ),
               ),
-              onOpenDownloads: onOpenDownloads,
-            )
-          else
-            const _EmptyCard(),
-          const SizedBox(height: 18),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            child: Text(
-              'الفيديو في ${folders.video} (الجاليري) والصوت في ${folders.audio} (الموسيقى والملفات) · بدون إعلانات ولا تتبع',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
+            if (!searching && searchResults.isNotEmpty)
+              SearchResultsList(results: searchResults, onPick: onPickResult),
+            const SizedBox(height: 18),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 18),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text('عرض المواقع', style: SafiText.label),
+              ),
             ),
-          ),
-        ],
+            const SizedBox(height: 10),
+            SiteRow(onOpen: onOpenSite, onMore: onMore),
+            if (media != null)
+              MediaCard(
+                media: media!,
+                onChooseQuality: () => showFormatSheet(
+                  context: context,
+                  media: media!,
+                  folder: folder,
+                  folders: folders,
+                  onStart: onStartDownload,
+                ),
+                onOpenDownloads: onOpenDownloads,
+              )
+            else
+              const _EmptyCard(),
+            const SizedBox(height: 18),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Text(
+                'الفيديو في ${folders.video} (الجاليري) والصوت في ${folders.audio} (الموسيقى والملفات) · بدون إعلانات ولا تتبع',
+                textAlign: TextAlign.center,
+                style: SafiText.meta.copyWith(fontSize: 10.5),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
-
 }
 
+/// شرائح الإجراءات السريعة: بحث، يوتيوب، الموسيقى، المزيد.
 class _Tabs extends StatelessWidget {
   const _Tabs({
     required this.onSearch,
@@ -163,47 +181,53 @@ class _Tabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tabs = <({String label, VoidCallback tap})>[
-      (label: 'بحث', tap: onSearch),
-      (label: 'YouTube', tap: onYouTube),
-      (label: 'الموسيقى', tap: onMusic),
-      (label: 'المزيد', tap: onMore),
+    final tabs = <({String label, IconData icon, VoidCallback tap, bool primary})>[
+      (label: 'بحث', icon: Icons.search_rounded, tap: onSearch, primary: true),
+      (label: 'YouTube', icon: Icons.play_circle_outline_rounded, tap: onYouTube, primary: false),
+      (label: 'الموسيقى', icon: Icons.music_note_rounded, tap: onMusic, primary: false),
+      (label: 'المزيد', icon: Icons.more_horiz_rounded, tap: onMore, primary: false),
     ];
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          for (var i = 0; i < tabs.length; i++)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: tabs[i].tap,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                child: Column(
-                  children: [
-                    Text(
-                      tabs[i].label,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: i == 0 ? FontWeight.w700 : FontWeight.w400,
-                        color: i == 0 ? Colors.white : SafiColors.muted,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      height: 3,
-                      width: i == 0 ? 26 : 0,
-                      decoration: BoxDecoration(
-                        color: SafiColors.gold,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ],
+    return SizedBox(
+      height: 34,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        itemCount: tabs.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final tab = tabs[index];
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: tab.tap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 13),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: tab.primary ? SafiColors.gold.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(SafiRadius.chip),
+                border: Border.all(
+                  color: tab.primary ? SafiColors.gold.withValues(alpha: 0.5) : SafiColors.edge,
                 ),
               ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(tab.icon,
+                      size: 15, color: tab.primary ? SafiColors.gold : SafiColors.muted),
+                  const SizedBox(width: 6),
+                  Text(
+                    tab.label,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: tab.primary ? SafiColors.gold : SafiColors.muted,
+                    ),
+                  ),
+                ],
+              ),
             ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -214,36 +238,28 @@ class _EmptyCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return SafiCard(
       margin: const EdgeInsets.fromLTRB(18, 16, 18, 0),
-      padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 20),
-      decoration: BoxDecoration(
-        color: const Color(0x14FFFFFF),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0x1FFFFFFF)),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 20),
       child: Column(
         children: [
           Container(
             width: 46,
             height: 46,
             decoration: BoxDecoration(
-              color: SafiColors.goldDim,
+              color: SafiColors.gold.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0x33FFC61A)),
+              border: Border.all(color: SafiColors.gold.withValues(alpha: 0.22)),
             ),
-            child: const Icon(Icons.link, color: SafiColors.gold, size: 22),
+            child: const Icon(Icons.link_rounded, color: SafiColors.gold, size: 22),
           ),
           const SizedBox(height: 12),
-          const Text(
-            'الصق رابط للبدء',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-          ),
+          const Text('الصق رابط للبدء', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'الصق الرابط في الشريط فوق، اضغط البحث، وبعدها اختار الجودة.\nفيديو MP4 أو صوت MP3/M4A، وفي مجلدك.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11.5, height: 1.6, color: SafiColors.muted),
+            style: SafiText.meta.copyWith(height: 1.7),
           ),
         ],
       ),
@@ -261,8 +277,8 @@ class _DemoBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
         color: SafiColors.goldDim,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0x33FFC61A)),
+        borderRadius: BorderRadius.circular(SafiRadius.small),
+        border: Border.all(color: SafiColors.gold.withValues(alpha: 0.22)),
       ),
       child: Text(
         kIsWeb
@@ -285,9 +301,9 @@ class _ErrorBox extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(18, 12, 18, 0),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0x14F87171),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0x33F87171)),
+        color: SafiColors.red.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(SafiRadius.small),
+        border: Border.all(color: SafiColors.red.withValues(alpha: 0.24)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -295,7 +311,8 @@ class _ErrorBox extends StatelessWidget {
           const Icon(Icons.error_outline, size: 16, color: SafiColors.red),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(message, style: const TextStyle(fontSize: 11.5, height: 1.6, color: Color(0xFFFCA5A5))),
+            child: Text(message,
+                style: const TextStyle(fontSize: 11.5, height: 1.6, color: Color(0xFFFCA5A5))),
           ),
         ],
       ),

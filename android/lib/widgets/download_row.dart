@@ -6,10 +6,11 @@ import '../models/models.dart';
 import '../services/error_mapper.dart';
 import '../theme/app_theme.dart';
 
-/// صف واحد في شاشة التنزيلات.
+/// صف واحد في شاشة التنزيلات، بأسلوب «زجاج»: كارت شفاف، النسبة كبيرة، شريط
+/// رفيع، وزرار واحد أساسي للحالة الحالية بدل أربع أزرار متكدسة.
 ///
-/// أربع حالات: شغّال (زرار إلغاء كبير)، تم، فشل (كارت أكبر بأيقونة خطأ ونص
-/// السبب كامل)، وملغي. وفي كل حالة فيه زرار واحد واضح: إلغاء أو حذف.
+/// الحالات: شغّال، في الانتظار، متوقف، تم، فشل، ملغي. وفي كل حالة فيه إجراء
+/// أساسي واحد واضح، وأي إجراء تاني بيبقى زرار صغير جنبه.
 class DownloadRow extends StatelessWidget {
   const DownloadRow({
     super.key,
@@ -47,53 +48,68 @@ class DownloadRow extends StatelessWidget {
     final phase = item.phase;
     final failed = phase == DownloadPhase.failed;
     final active = phase == DownloadPhase.running;
+    final done = phase == DownloadPhase.done;
+
+    final accent = switch (phase) {
+      DownloadPhase.running => SafiColors.gold,
+      DownloadPhase.paused => SafiColors.gold,
+      DownloadPhase.queued => SafiColors.muted,
+      DownloadPhase.done => SafiColors.green,
+      DownloadPhase.failed => SafiColors.red,
+      DownloadPhase.cancelled => SafiColors.muted,
+    };
 
     return Container(
       margin: const EdgeInsets.fromLTRB(18, 10, 18, 0),
-      padding: EdgeInsets.all(failed ? 13 : 10),
       decoration: BoxDecoration(
-        color: failed ? const Color(0xF0201416) : const Color(0xF017181A),
-        borderRadius: BorderRadius.circular(failed ? 16 : 14),
+        gradient: LinearGradient(
+          colors: failed
+              ? const [Color(0x2AF87171), Color(0x0DF87171)]
+              : const [SafiColors.glassStrong, SafiColors.glass],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(SafiRadius.card),
         border: Border.all(
           color: failed
-              ? const Color(0x80F87171)
+              ? const Color(0x66E0736B)
               : active
-                  ? const Color(0x4DFFC61A)
-                  : SafiColors.line,
-          width: failed ? 1.4 : 1,
+                  ? SafiColors.gold.withValues(alpha: 0.34)
+                  : SafiColors.edge,
         ),
       ),
+      padding: const EdgeInsets.fromLTRB(14, 13, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Thumb(item: item, failed: failed),
+              _StateBadge(phase: phase, accent: accent),
               const SizedBox(width: 10),
-              Expanded(child: _headline(failed: failed, active: active)),
+              Expanded(child: _headline(failed: failed, active: active, accent: accent)),
+              if (active) ...[
+                const SizedBox(width: 8),
+                Text('${item.percent.toStringAsFixed(0)}%', style: SafiText.percent),
+              ],
             ],
           ),
+          if (active || done || item.isPaused) ...[
+            const SizedBox(height: 11),
+            _bar(accent, active || item.isPaused ? item.percent / 100 : 1),
+          ],
           if (failed && SafiBuild.developerTools) ...[
-            // النص التفصيلي للمطوّر بس. المستخدم العادي بيشوف إن التنزيل فشل
-            // وزرارين: إعادة المحاولة وحذف.
             const SizedBox(height: 10),
             _errorBox(context),
-          ] else if (phase == DownloadPhase.done) ...[
-            const SizedBox(height: 8),
-            _bar(SafiColors.green, 1),
-          ] else if (active) ...[
-            const SizedBox(height: 8),
-            _bar(SafiColors.gold, item.percent / 100),
           ],
-          const SizedBox(height: 8),
+          const SizedBox(height: 11),
           _actions(failed: failed, active: active),
         ],
       ),
     );
   }
 
-  Widget _headline({required bool failed, required bool active}) {
+  Widget _headline({required bool failed, required bool active, required Color accent}) {
     final (label, color) = switch (item.phase) {
       DownloadPhase.queued => ('في الانتظار', SafiColors.muted),
       DownloadPhase.running => ('تنزيل', SafiColors.gold),
@@ -106,61 +122,37 @@ class DownloadRow extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        Text(
+          item.title,
+          maxLines: failed ? 2 : 1,
+          overflow: TextOverflow.ellipsis,
+          style: SafiText.cardTitle,
+        ),
+        const SizedBox(height: 5),
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(SafiRadius.chip),
+              ),
               child: Text(
-                item.title,
-                maxLines: failed ? 2 : 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: failed ? 13.5 : 12,
-                  fontWeight: FontWeight.w700,
-                  height: 1.35,
-                ),
+                label,
+                style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: color),
               ),
             ),
-            const SizedBox(width: 8),
-            Container(
-              padding: EdgeInsets.symmetric(horizontal: failed ? 7 : 6, vertical: failed ? 3 : 2),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: color.withValues(alpha: failed ? 0.45 : 0)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (failed) ...[
-                    const Icon(Icons.error_outline, size: 12, color: SafiColors.red),
-                    const SizedBox(width: 4),
-                  ],
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: failed ? 10 : 9,
-                      fontWeight: FontWeight.w700,
-                      color: color,
-                    ),
-                  ),
-                ],
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                _subtitle(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: SafiText.meta.copyWith(color: failed ? const Color(0xFFE8A0A0) : SafiColors.muted),
               ),
             ),
           ],
         ),
-        if (_subtitle().isNotEmpty) ...[
-          const SizedBox(height: 3),
-          Text(
-            _subtitle(),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: failed ? 10.5 : 10,
-              color: active ? SafiColors.muted : (failed ? const Color(0xFFE8A0A0) : SafiColors.muted),
-            ),
-          ),
-        ],
       ],
     );
   }
@@ -171,7 +163,7 @@ class DownloadRow extends StatelessWidget {
       child: LinearProgressIndicator(
         value: value.clamp(0, 1),
         minHeight: 4,
-        backgroundColor: const Color(0xFF26282C),
+        backgroundColor: Colors.white.withValues(alpha: 0.07),
         valueColor: AlwaysStoppedAnimation<Color>(color),
       ),
     );
@@ -185,7 +177,7 @@ class DownloadRow extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 9, 10, 6),
       decoration: BoxDecoration(
         color: const Color(0x1FF87171),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(SafiRadius.small),
         border: Border.all(color: const Color(0x40F87171)),
       ),
       child: Column(
@@ -241,47 +233,52 @@ class DownloadRow extends StatelessWidget {
             Material(
               color: Colors.transparent,
               child: Theme(
-              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                tilePadding: const EdgeInsets.only(left: 4, right: 22),
-                childrenPadding: const EdgeInsets.only(bottom: 6, right: 4, left: 4),
-                iconColor: const Color(0xFFFCA5A5),
-                collapsedIconColor: const Color(0xFFFCA5A5),
-                dense: true,
-                title: const Text(
-                  'تفاصيل',
-                  style: TextStyle(fontSize: 10.5, color: Color(0xFFFCA5A5)),
-                ),
-                children: [
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Text(
-                      info.raw,
-                      textAlign: TextAlign.left,
-                      style: const TextStyle(fontSize: 10, height: 1.5, color: Color(0xFFE8A0A0)),
-                    ),
+                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: const EdgeInsets.only(left: 4, right: 22),
+                  childrenPadding: const EdgeInsets.only(bottom: 6, right: 4, left: 4),
+                  iconColor: const Color(0xFFFCA5A5),
+                  collapsedIconColor: const Color(0xFFFCA5A5),
+                  dense: true,
+                  title: const Text(
+                    'تفاصيل',
+                    style: TextStyle(fontSize: 10.5, color: Color(0xFFFCA5A5)),
                   ),
-                ],
-              ),
+                  children: [
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                        info.raw,
+                        textAlign: TextAlign.left,
+                        style: const TextStyle(fontSize: 10, height: 1.5, color: Color(0xFFE8A0A0)),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           if (SafiBuild.developerTools)
             Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () => _copyReport(context, info),
-              icon: const Icon(Icons.copy_all, size: 14, color: Color(0xFFFCA5A5)),
-              label: const Text(
-                'نسخ تقرير الخطأ',
-                style: TextStyle(fontSize: 10.5, color: Color(0xFFFCA5A5)),
-              ),
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                minimumSize: const Size(0, 30),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              alignment: Alignment.centerLeft,
+              child: InkWell(
+                onTap: () => _copyReport(context, info),
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: const [
+                      Icon(Icons.copy_all, size: 14, color: Color(0xFFFCA5A5)),
+                      SizedBox(width: 5),
+                      Text(
+                        'نسخ تقرير الخطأ',
+                        style: TextStyle(fontSize: 10.5, color: Color(0xFFFCA5A5)),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -303,42 +300,34 @@ class DownloadRow extends StatelessWidget {
 
   Widget _actions({required bool failed, required bool active}) {
     if (active) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      return Row(
         children: [
-          _RowButton(
-            icon: Icons.pause_circle_outline,
-            label: 'إيقاف مؤقت',
-            color: SafiColors.gold,
-            onTap: onPause,
+          Expanded(
+            child: _Primary(
+              icon: Icons.pause_rounded,
+              label: 'إيقاف مؤقت',
+              color: SafiColors.gold,
+              onTap: onPause,
+            ),
           ),
-          const SizedBox(height: 6),
-          _RowButton(
-            icon: Icons.stop_circle_outlined,
-            label: 'إلغاء التنزيل',
-            color: SafiColors.muted,
-            onTap: onCancel,
-          ),
+          const SizedBox(width: 8),
+          _Small(icon: Icons.stop_rounded, label: 'إلغاء التنزيل', color: SafiColors.muted, onTap: onCancel),
         ],
       );
     }
     if (item.isPaused) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      return Row(
         children: [
-          _RowButton(
-            icon: Icons.play_arrow,
-            label: 'استكمال',
-            color: SafiColors.gold,
-            onTap: onResume,
+          Expanded(
+            child: _Primary(
+              icon: Icons.play_arrow_rounded,
+              label: 'استكمال',
+              color: SafiColors.gold,
+              onTap: onResume,
+            ),
           ),
-          const SizedBox(height: 6),
-          _RowButton(
-            icon: Icons.delete_outline,
-            label: 'حذف من القائمة',
-            color: SafiColors.muted,
-            onTap: onRemove,
-          ),
+          const SizedBox(width: 8),
+          _Small(icon: Icons.delete_outline, label: 'حذف من القائمة', color: SafiColors.muted, onTap: onRemove),
         ],
       );
     }
@@ -346,51 +335,33 @@ class DownloadRow extends StatelessWidget {
       return Row(
         children: [
           Expanded(
-            child: _CompactButton(
-              icon: Icons.arrow_upward,
+            child: _Primary(
+              icon: Icons.arrow_upward_rounded,
               label: 'قدّم',
               color: SafiColors.gold,
               onTap: onMoveUp,
             ),
           ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: _CompactButton(
-              icon: Icons.arrow_downward,
-              label: 'أخّر',
-              color: SafiColors.muted,
-              onTap: onMoveDown,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: _CompactButton(
-              icon: Icons.delete_outline,
-              label: 'حذف',
-              color: SafiColors.muted,
-              onTap: onRemove,
-            ),
-          ),
+          const SizedBox(width: 8),
+          _Small(icon: Icons.arrow_downward_rounded, label: 'أخّر', color: SafiColors.muted, onTap: onMoveDown),
+          const SizedBox(width: 8),
+          _Small(icon: Icons.delete_outline, label: 'حذف', color: SafiColors.muted, onTap: onRemove),
         ],
       );
     }
     if (failed) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      return Row(
         children: [
-          _RowButton(
-            icon: Icons.refresh,
-            label: 'إعادة المحاولة',
-            color: SafiColors.gold,
-            onTap: onRetry,
+          Expanded(
+            child: _Primary(
+              icon: Icons.refresh_rounded,
+              label: 'إعادة المحاولة',
+              color: SafiColors.gold,
+              onTap: onRetry,
+            ),
           ),
-          const SizedBox(height: 6),
-          _RowButton(
-            icon: Icons.delete_outline,
-            label: 'حذف من القائمة',
-            color: SafiColors.red,
-            onTap: onRemove,
-          ),
+          const SizedBox(width: 8),
+          _Small(icon: Icons.delete_outline, label: 'حذف من القائمة', color: SafiColors.red, onTap: onRemove),
         ],
       );
     }
@@ -401,44 +372,31 @@ class DownloadRow extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: _CompactButton(
-                  icon: Icons.play_arrow,
+                child: _Primary(
+                  icon: Icons.play_arrow_rounded,
                   label: 'فتح',
                   color: SafiColors.gold,
                   onTap: onOpen,
                 ),
               ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: _CompactButton(
-                  icon: Icons.ios_share,
-                  label: 'مشاركة',
-                  color: SafiColors.muted,
-                  onTap: onShare,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: _CompactButton(
-                  icon: Icons.folder_open,
-                  label: 'المجلد',
-                  color: SafiColors.muted,
-                  onTap: onOpenFolder,
-                ),
-              ),
+              const SizedBox(width: 8),
+              _Small(icon: Icons.ios_share_rounded, label: 'مشاركة', color: SafiColors.muted, onTap: onShare),
+              const SizedBox(width: 8),
+              _Small(icon: Icons.folder_open_rounded, label: 'المجلد', color: SafiColors.muted, onTap: onOpenFolder),
             ],
           ),
-          const SizedBox(height: 6),
-          _CompactButton(
+          const SizedBox(height: 8),
+          _Small(
             icon: Icons.delete_outline,
             label: 'حذف من القائمة',
             color: SafiColors.muted,
             onTap: onRemove,
+            wide: true,
           ),
         ],
       );
     }
-    return _RowButton(
+    return _Primary(
       icon: Icons.delete_outline,
       label: 'حذف',
       color: SafiColors.muted,
@@ -451,10 +409,9 @@ class DownloadRow extends StatelessWidget {
       case DownloadPhase.queued:
         return 'مستني دوره في الطابور.';
       case DownloadPhase.paused:
-        return 'متوقف مؤقتًا عند ${item.percent.toStringAsFixed(0)}%، والتكميل بيكمّل من نفس النقطة.';
+        return 'متوقف عند ${item.percent.toStringAsFixed(0)}%، والتكميل بيكمّل من نفس النقطة.';
       case DownloadPhase.running:
         final parts = <String>[
-          '${item.percent.toStringAsFixed(0)}%',
           formatSpeed(item.speedBytesPerSecond),
           formatEta(item.etaSeconds),
         ];
@@ -488,10 +445,35 @@ String readableError(String? message) {
   return cleaned.length > 240 ? '${cleaned.substring(0, 240)}…' : cleaned;
 }
 
-/// زرار بعرض الكارت: سهل الوصول بإيد واحدة، وواضح إنه الإجراء الوحيد
-/// المتاح على العنصر.
-class _RowButton extends StatelessWidget {
-  const _RowButton({
+/// دايرة الحالة على يمين الكارت.
+class _StateBadge extends StatelessWidget {
+  const _StateBadge({required this.phase, required this.accent});
+
+  final DownloadPhase phase;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = switch (phase) {
+      DownloadPhase.running => Icons.downloading_rounded,
+      DownloadPhase.paused => Icons.pause_rounded,
+      DownloadPhase.queued => Icons.schedule_rounded,
+      DownloadPhase.done => Icons.check_rounded,
+      DownloadPhase.failed => Icons.priority_high_rounded,
+      DownloadPhase.cancelled => Icons.remove_rounded,
+    };
+    return Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(color: accent.withValues(alpha: 0.16), shape: BoxShape.circle),
+      child: Icon(icon, size: 18, color: accent),
+    );
+  }
+}
+
+/// الإجراء الأساسي: عرض الكارت، لون الحالة، ولمسة واحدة.
+class _Primary extends StatelessWidget {
+  const _Primary({
     required this.icon,
     required this.label,
     required this.color,
@@ -507,14 +489,14 @@ class _RowButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(9),
+      borderRadius: BorderRadius.circular(SafiRadius.small),
       child: Container(
-        height: 36,
+        height: 38,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(9),
-          border: Border.all(color: color.withValues(alpha: 0.45)),
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(SafiRadius.small),
+          border: Border.all(color: color.withValues(alpha: 0.42)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -522,7 +504,7 @@ class _RowButton extends StatelessWidget {
           children: [
             Icon(icon, size: 17, color: color),
             const SizedBox(width: 6),
-            Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
+            Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: color)),
           ],
         ),
       ),
@@ -530,38 +512,41 @@ class _RowButton extends StatelessWidget {
   }
 }
 
-/// زرار صغير جنب زرارين تانيين، في صف واحد.
-class _CompactButton extends StatelessWidget {
-  const _CompactButton({
+/// إجراء ثانوي صغير: نص وأيقونة من غير خلفية، عشان مايزاحمش الأساسي.
+class _Small extends StatelessWidget {
+  const _Small({
     required this.icon,
     required this.label,
     required this.color,
     this.onTap,
+    this.wide = false,
   });
 
   final IconData icon;
   final String label;
   final Color color;
   final VoidCallback? onTap;
+  final bool wide;
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(9),
+      borderRadius: BorderRadius.circular(SafiRadius.small),
       child: Container(
-        height: 34,
+        height: 38,
+        width: wide ? double.infinity : null,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(9),
-          border: Border.all(color: color.withValues(alpha: 0.45)),
+          borderRadius: BorderRadius.circular(SafiRadius.small),
+          border: Border.all(color: color.withValues(alpha: 0.22)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 15, color: color),
-            const SizedBox(width: 4),
+            const SizedBox(width: 5),
             Flexible(
               child: Text(
                 label,
@@ -572,59 +557,6 @@ class _CompactButton extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _Thumb extends StatelessWidget {
-  const _Thumb({required this.item, required this.failed});
-
-  final DownloadItem item;
-  final bool failed;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 78,
-      height: 46,
-      child: Stack(
-        children: [
-          Container(
-            width: 78,
-            height: 46,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              gradient: RadialGradient(
-                center: const Alignment(-0.6, -0.6),
-                radius: 1.3,
-                colors: failed
-                    ? const [Color(0xFF4A2430), Color(0xFF1A1016)]
-                    : const [Color(0xFF2B3A5C), Color(0xFF101521)],
-              ),
-            ),
-            alignment: Alignment.bottomLeft,
-            padding: const EdgeInsets.all(3),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-              decoration: BoxDecoration(
-                color: const Color(0xB3000000),
-                borderRadius: BorderRadius.circular(3),
-              ),
-              child: Text(item.label, style: const TextStyle(fontSize: 8.5, color: Colors.white)),
-            ),
-          ),
-          if (failed)
-            Positioned(
-              top: 4,
-              left: 4,
-              child: Container(
-                padding: const EdgeInsets.all(3),
-                decoration: const BoxDecoration(color: SafiColors.red, shape: BoxShape.circle),
-                child: const Icon(Icons.priority_high, size: 11, color: Color(0xFF1A1016)),
-              ),
-            ),
-        ],
       ),
     );
   }

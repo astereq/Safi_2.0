@@ -17,9 +17,13 @@ class MediaCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.fromLTRB(18, 16, 18, 0),
       decoration: BoxDecoration(
-        color: const Color(0xF017181A),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: SafiColors.line),
+        gradient: const LinearGradient(
+          colors: [SafiColors.glassStrong, SafiColors.glass],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(SafiRadius.card),
+        border: Border.all(color: SafiColors.edge),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -107,32 +111,20 @@ class MediaCard extends StatelessWidget {
                 Row(
                   children: [
                     Expanded(
-                      child: FilledButton.icon(
-                        onPressed: onChooseQuality,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: SafiColors.gold,
-                          foregroundColor: const Color(0xFF161616),
-                          minimumSize: const Size.fromHeight(40),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                        ),
-                        icon: const Icon(Icons.file_download_outlined, size: 17),
-                        label: const Text('اختر الجودة'),
+                      child: _CardButton(
+                        icon: Icons.file_download_outlined,
+                        label: 'اختر الجودة',
+                        onTap: onChooseQuality,
+                        filled: true,
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: OutlinedButton(
-                        onPressed: onOpenDownloads,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: SafiColors.text,
-                          backgroundColor: SafiColors.surfaceAlt,
-                          side: const BorderSide(color: SafiColors.line),
-                          minimumSize: const Size.fromHeight(40),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                        ),
-                        child: const Text('التنزيلات'),
+                      child: _CardButton(
+                        icon: Icons.download_rounded,
+                        label: 'التنزيلات',
+                        onTap: onOpenDownloads,
+                        filled: false,
                       ),
                     ),
                   ],
@@ -141,6 +133,48 @@ class MediaCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+
+/// زرار الكارت: نسخة أساسية ذهبية ونسخة زجاجية جنبها.
+class _CardButton extends StatelessWidget {
+  const _CardButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    required this.filled,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = filled ? const Color(0xFF14100A) : SafiColors.text;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(SafiRadius.small),
+      child: Container(
+        height: 40,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: filled ? SafiColors.gold : Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(SafiRadius.small),
+          border: filled ? null : Border.all(color: SafiColors.edge),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 17, color: color),
+            const SizedBox(width: 6),
+            Text(label, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: color)),
+          ],
+        ),
       ),
     );
   }

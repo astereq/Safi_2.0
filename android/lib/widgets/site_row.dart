@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
 /// صف المواقع: كل واحد بيفتح تطبيقه (أو المتصفح)، وآخر واحد بيفتح الإعدادات.
+///
+/// الشكل الجديد: شرائح زجاجية بنقطة لون الموقع بدل دواير كبيرة.
 class SiteRow extends StatelessWidget {
   const SiteRow({super.key, required this.onOpen, required this.onMore});
 
@@ -24,42 +26,51 @@ class SiteRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 74,
+      height: 44,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 18),
         itemCount: _sites.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 14),
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
           final site = _sites[index];
           final isMore = index == _sites.length - 1;
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => isMore ? onMore() : onOpen(site.url),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 46,
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: site.color,
-                    shape: BoxShape.circle,
-                    border: isMore ? null : Border.all(color: const Color(0x33FFFFFF)),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    site.glyph,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: isMore ? const Color(0xFF161616) : Colors.white,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: isMore ? SafiColors.gold.withValues(alpha: 0.12) : Colors.white.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(SafiRadius.chip),
+                border: Border.all(
+                  color: isMore ? SafiColors.gold.withValues(alpha: 0.42) : SafiColors.edge,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: isMore ? SafiColors.gold : site.color,
+                      shape: BoxShape.circle,
+                      border: isMore ? null : Border.all(color: const Color(0x33FFFFFF)),
                     ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(site.name, style: const TextStyle(fontSize: 10, color: SafiColors.muted)),
-              ],
+                  const SizedBox(width: 7),
+                  Text(
+                    site.name,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: isMore ? SafiColors.gold : SafiColors.text,
+                    ),
+                  ),
+                ],
+              ),
             ),
           );
         },

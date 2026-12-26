@@ -270,6 +270,11 @@ jobs:
       - name: Give the files fixed names
         run: |
           set -euo pipefail
+          # حاجز تاني: لو البناء طلع من غير محرك، مانشرش خالص.
+          if [ -f incoming/ui-only.flag ]; then
+            echo "::error::this build has no download engine; refusing to publish it as latest"
+            exit 1
+          fi
           mkdir -p out
           cp "$(ls incoming/*.apk | head -1)" out/app-release.apk
           for f in incoming/*.exe; do

@@ -267,15 +267,14 @@ class SettingsScreen extends StatelessWidget {
           title: 'عن التطبيق',
           children: [
             const _ValueRow(label: 'بدون إعلانات ولا تتبع', value: 'دائمًا'),
-            if (SafiBuild.developerTools)
-              _ActionRow(
-                label: 'الخصوصية',
-                hint: 'إيه اللي بيتحفظ، وإيه اللي بيطلع من الجهاز',
-                icon: Icons.shield_outlined,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const PrivacyScreen()),
-                ),
+            _ActionRow(
+              label: 'الخصوصية',
+              hint: 'إيه اللي بيتحفظ، وإيه اللي بيطلع من الجهاز',
+              icon: Icons.shield_outlined,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const PrivacyScreen()),
               ),
+            ),
             _EngineRow(engine: engine),
             _EngineUpdateRow(
               version: engineVersion,
@@ -310,7 +309,11 @@ class _Group extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.fromLTRB(18, 14, 18, 0),
       decoration: BoxDecoration(
-        color: const Color(0xF017181A),
+        gradient: const LinearGradient(
+          colors: [SafiColors.glassStrong, SafiColors.glass],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: SafiColors.line),
       ),
@@ -320,7 +323,7 @@ class _Group extends StatelessWidget {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            color: const Color(0xFF141517),
+            color: SafiColors.surfaceAlt,
             child: Text(
               title,
               style: const TextStyle(fontSize: 10.5, color: SafiColors.muted, letterSpacing: 0.4),
@@ -447,7 +450,7 @@ class _UpdateRow extends StatelessWidget {
               decoration: BoxDecoration(
                 color: SafiColors.goldDim,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0x33FFC61A)),
+                border: Border.all(color: SafiColors.gold.withValues(alpha: 0.24)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -565,11 +568,11 @@ class _EngineUpdateRow extends StatelessWidget {
           ],
           if (busy) ...[
             const SizedBox(height: 8),
-            const ClipRRect(
-              borderRadius: BorderRadius.all(Radius.circular(99)),
+            ClipRRect(
+              borderRadius: const BorderRadius.all(Radius.circular(99)),
               child: LinearProgressIndicator(
                 minHeight: 2,
-                backgroundColor: Color(0xFF26282C),
+                backgroundColor: Colors.white.withValues(alpha: 0.07),
                 valueColor: AlwaysStoppedAnimation<Color>(SafiColors.gold),
               ),
             ),
@@ -710,7 +713,7 @@ class _SwitchRow extends StatelessWidget {
             activeThumbColor: const Color(0xFF161616),
             activeTrackColor: SafiColors.gold,
             inactiveThumbColor: Colors.white,
-            inactiveTrackColor: const Color(0xFF33363B),
+            inactiveTrackColor: Colors.white.withValues(alpha: 0.14),
           ),
         ],
       ),

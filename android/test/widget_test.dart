@@ -7,8 +7,9 @@ void main() {
     await tester.pumpWidget(const SafiApp());
     await tester.pump();
 
-    expect(find.text('Safi'), findsOneWidget);
-    expect(find.text('صافي · تنزيل نضيف من غير إعلانات'), findsOneWidget);
+    // الاسم والتاجلاين في الهيدر الجديد (اتجاه «زجاج»).
+    expect(find.text('صافي'), findsOneWidget);
+    expect(find.text('حمّل اللي تحبه، بجودتك.'), findsOneWidget);
     expect(find.text('عرض المواقع'), findsOneWidget);
     expect(find.text('الصق رابط للبدء'), findsOneWidget);
   });

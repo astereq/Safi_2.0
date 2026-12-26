@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'ytdlp_service.dart';
 
 /// إصدار التطبيق اللي بيتحط في تقرير الخطأ. بيتغيّر مع `pubspec.yaml`.
-const String safiAppVersion = '0.1.0';
+const String safiAppVersion = '1.0.0';
 
 /// خطأ واحد بعد ما اترجم للعربي.
 class ErrorInfo {

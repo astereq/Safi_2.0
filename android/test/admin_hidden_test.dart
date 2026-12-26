@@ -82,7 +82,7 @@ void main() {
     expect(find.text('صلاحية ناقصة في النظام'), findsOneWidget);
   });
 
-  testWidgets('الإعدادات مابتوريش الخصوصية ولا إصدار المحرك للمستخدم العادي', (tester) async {
+  testWidgets('الإعدادات بتوري الخصوصية للمستخدم العادي، وإصدار المحرك لأ', (tester) async {
     tester.view.devicePixelRatio = 2.0;
     tester.view.physicalSize = const Size(390 * 2, 1400 * 2);
     addTearDown(tester.view.reset);
@@ -90,14 +90,15 @@ void main() {
     await tester.pumpWidget(_host(_settings()));
     await tester.pump();
 
-    expect(find.text('الخصوصية'), findsNothing);
+    // الخصوصية للمستخدم العادي؛ إصدار المحرك لسه للمطوّر.
+    expect(find.text('الخصوصية'), findsOneWidget);
     expect(find.textContaining('إصدار yt-dlp'), findsNothing);
     // اللي المستخدم محتاجه لسه موجود.
     expect(find.text('تحديث المحرك'), findsOneWidget);
     expect(find.text('تحديث التطبيق'), findsOneWidget);
   });
 
-  testWidgets('مع أدوات المطوّر الإعدادات بترجّع الخصوصية وإصدار المحرك', (tester) async {
+  testWidgets('مع أدوات المطوّر إصدار المحرك بيظهر كمان', (tester) async {
     SafiBuild.developerTools = true;
     tester.view.devicePixelRatio = 2.0;
     tester.view.physicalSize = const Size(390 * 2, 1400 * 2);

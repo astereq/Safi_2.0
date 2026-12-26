@@ -11,8 +11,8 @@
 يعني **مش محتاج Node ولا yt-dlp ولا ffmpeg على الجهاز**.
 
 1. افتح صفحة **Releases** في الريبو، ونزّل ملفين:
-   - `Safi-Setup-0.1.0.exe` — مثبّت ويندوز.
-     أو `Safi-Portable-0.1.0.exe` لو عايز تشغّله من غير تثبيت.
+   - `Safi-Setup-1.0.0.exe` — مثبّت ويندوز.
+     أو `Safi-Portable-1.0.0.exe` لو عايز تشغّله من غير تثبيت.
    - `app-release.apk` — أندرويد.
 2. **ويندوز:** شغّل الـexe، اضغط Next ثم Install. خلاص.
    لو طلع تحذير أزرق من SmartScreen: **More info** ثم **Run anyway**.
@@ -63,8 +63,8 @@ flutter build apk --release
 3. تبويب **Actions** هيبني الاتنين لوحده: الـAPK والمثبّت.
 4. عايز صفحة Releases فيها الملفين؟ اعمل tag:
    ```
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v1.0.0
+   git push origin v1.0.0
    ```
 
 **ليه الريبو لازم يفضل Public؟** مكتبة `youtubedl-android` اللي بيستخدمها
