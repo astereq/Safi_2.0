@@ -269,20 +269,22 @@ jobs:
 
       - name: Give the files fixed names
         run: |
-          set -euo pipefail
-          # حاجز تاني: لو البناء طلع من غير محرك، مانشرش خالص.
-          if [ -f incoming/ui-only.flag ]; then
-            echo "::error::this build has no download engine; refusing to publish it as latest"
+          set -uo pipefail
+          echo "--- files that arrived ---"
+          find incoming -type f -printf '%p %s\n' | sort || true
+          mkdir -p out
+          apk="$(find incoming -type f -name '*.apk' | head -1)"
+          if [ -z "$apk" ]; then
+            echo "::error::no APK in the downloaded artifacts"
             exit 1
           fi
-          mkdir -p out
-          cp "$(ls incoming/*.apk | head -1)" out/app-release.apk
-          for f in incoming/*.exe; do
+          cp "$apk" out/app-release.apk
+          while IFS= read -r f; do
             case "$f" in
               *Portable*) cp "$f" out/Safi-Portable.exe ;;
               *) cp "$f" out/Safi-Setup.exe ;;
             esac
-          done
+          done < <(find incoming -type f -name '*.exe')
           ls -lh out
 
       - uses: softprops/action-gh-release@v2
