@@ -35,7 +35,7 @@ class _FirstRunScreenState extends State<FirstRunScreen> {
       padding: const EdgeInsets.fromLTRB(18, 28, 18, 24),
       children: [
         const Text(
-          'أهلًا في صافي',
+          'أهلًا في Safi',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: SafiColors.gold),
         ),

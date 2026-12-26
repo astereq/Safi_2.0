@@ -26,7 +26,7 @@ class SafiApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'صافي',
+      title: 'Safi',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       locale: const Locale('ar'),
@@ -448,7 +448,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     _probe(url, openSheet: true);
   }
 
-  /// زرار البحث: رابط يعني فحص، وكلام عادي يعني بحث جوّه صافي.
+  /// زرار البحث: رابط يعني فحص، وكلام عادي يعني بحث جوّه Safi.
   Future<void> _submit(String input) async {
     final text = input.trim();
     if (text.isEmpty) return;
@@ -855,7 +855,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         _snack('التثبيت بدأ، اتبع الشاشة.');
       case 'permission':
         // النظام بيفتح شاشة السماح بنفسه، والتثبيت بيكمّل أول ما نرجع.
-        _snack('اسمح لصافي بتثبيت التطبيقات، والتثبيت هيكمّل لوحده أول ما ترجع.');
+        _snack('اسمح لـ Safi بتثبيت التطبيقات، والتثبيت هيكمّل لوحده أول ما ترجع.');
       default:
         _snack('مش قادر أنزّل التحديث. جرّب من صفحة التحميل.');
     }

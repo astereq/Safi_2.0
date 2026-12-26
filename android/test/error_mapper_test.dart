@@ -51,7 +51,7 @@ void main() {
         appVersion: '0.1.0',
         device: 'samsung SM-A125F · أندرويد 13',
       );
-      expect(report, contains('صافي 0.1.0'));
+      expect(report, contains('Safi 0.1.0'));
       expect(report, contains('samsung SM-A125F'));
       expect(report, contains('الموقع رفض الطلب'));
       expect(report, isNot(contains('youtube.com')));

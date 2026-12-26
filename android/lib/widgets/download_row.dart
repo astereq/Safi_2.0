@@ -418,7 +418,7 @@ class DownloadRow extends StatelessWidget {
         if (item.isDemo) parts.add('عرض');
         return parts.join(' · ');
       case DownloadPhase.done:
-        return 'محفوظ في مجلد صافي';
+        return 'محفوظ في مجلد Safi';
       case DownloadPhase.failed:
         // سبب الفشل مايتعرضش للمستخدم العادي.
         return SafiBuild.developerTools ? 'التنزيل وقف، والملف ما اتحفظش.' : '';

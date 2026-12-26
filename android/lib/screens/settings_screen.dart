@@ -214,7 +214,7 @@ class SettingsScreen extends StatelessWidget {
             children: [
               const Text('الإعدادات', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
               Text(
-                appVersion.isEmpty ? 'صافي' : 'صافي $appVersion',
+                appVersion.isEmpty ? 'Safi' : 'Safi $appVersion',
                 style: const TextStyle(fontSize: 11, color: SafiColors.muted),
               ),
             ],

@@ -205,7 +205,7 @@ class ErrorMapper {
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     return [
-      'صافي $appVersion',
+      'Safi $appVersion',
       device,
       '---',
       info.title,

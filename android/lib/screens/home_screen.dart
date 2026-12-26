@@ -65,7 +65,7 @@ class HomeScreen extends StatelessWidget {
               child: Row(
                 children: [
                   Flexible(
-                    child: Text('صافي',
+                    child: Text('Safi',
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: SafiText.title),
                   ),
                   const SizedBox(width: 8),

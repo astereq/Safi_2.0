@@ -78,7 +78,7 @@ jobs:
           }
 
           const DEMO_FOLDER = '/Safi-demo'
-          const DEMO_TITLE = 'نسخة تجريبية - الشكل النهائي لصافي'
+          const DEMO_TITLE = 'Safi - نسخة تجريبية'
 
           // A small inline thumbnail so the demo card looks like a real result without
           // fetching anything from the network.
@@ -140,7 +140,7 @@ jobs:
                     ok: true,
                     files: [{ path: `${DEMO_FOLDER}/${audio ? 'demo-audio.m4a' : 'demo-video.mp4'}` }],
                     folder: DEMO_FOLDER,
-                    message: 'دي نسخة تجريبية - الملف نفسه مش اتحمّل. التحميل الحقيقي في تطبيق صافي.',
+                    message: 'دي نسخة تجريبية - الملف نفسه مش اتحمّل. التحميل الحقيقي في تطبيق Safi.',
                   })
                 }, 900)
               }
@@ -294,7 +294,7 @@ jobs:
           make_latest: true
           files: out/*
           body: |
-            ## صافي - أحدث نسخة
+            ## Safi - أحدث نسخة
 
             | الجهاز | الملف |
             | --- | --- |

@@ -16,7 +16,7 @@ export default function AboutDialog({ open, onClose, status }) {
           <LogoMark className="h-10 w-10" />
           <div>
             <h2 className="text-[15px] font-bold text-white">
-              صافي <span className="font-normal text-mist-400">Safi</span>
+              Safi
             </h2>
             <p className="text-[11px] text-mist-400">الإصدار 0.1.0</p>
           </div>

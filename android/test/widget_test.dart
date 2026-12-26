@@ -8,7 +8,7 @@ void main() {
     await tester.pump();
 
     // الاسم والتاجلاين في الهيدر الجديد (اتجاه «زجاج»).
-    expect(find.text('صافي'), findsOneWidget);
+    expect(find.text('Safi'), findsOneWidget);
     expect(find.text('حمّل اللي تحبه، بجودتك.'), findsOneWidget);
     expect(find.text('عرض المواقع'), findsOneWidget);
     expect(find.text('الصق رابط للبدء'), findsOneWidget);
