@@ -74,6 +74,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   String _defaultQuality = '1080p';
   EngineStatus? _engine;
   String? _lastClipboardUrl;
+  /// رابط من الحافظة معروض في بانر فوق، بدل ما يطلع تحت في سناك بار.
+  String? _clipboardOffer;
   bool _onboardingDone = true;
   bool _searching = false;
   List<SearchResult> _searchResults = <SearchResult>[];
@@ -168,24 +170,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (!UrlValidator.isAllowed(text)) return;
       _lastClipboardUrl = text;
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: const Text('فيه رابط في الحافظة. تحب أستخدمه؟', style: TextStyle(fontSize: 12.5)),
-            backgroundColor: const Color(0xFF1B1C1F),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 8),
-            action: SnackBarAction(
-              label: 'استخدمه',
-              textColor: SafiColors.gold,
-              onPressed: () {
-                _setUrl(text);
-                _probe(text);
-              },
-            ),
-          ),
-        );
+      setState(() => _clipboardOffer = text);
     } catch (_) {
       // الحافظة مش متاحة على كل الأجهزة، وده مش خطأ.
     }
@@ -885,6 +870,16 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
             children: [
               HomeScreen(
                 folders: _folders,
+                clipboardOffer: _clipboardOffer,
+                onUseClipboard: () {
+                  final offer = _clipboardOffer;
+                  setState(() => _clipboardOffer = null);
+                  if (offer != null) {
+                    _setUrl(offer);
+                    _probe(offer);
+                  }
+                },
+                onDismissClipboard: () => setState(() => _clipboardOffer = null),
                 media: _media,
                 probing: _probing,
                 error: _error,

@@ -13,6 +13,9 @@ import '../widgets/site_row.dart';
 class HomeScreen extends StatelessWidget {
   const HomeScreen({
     super.key,
+    required this.clipboardOffer,
+    required this.onUseClipboard,
+    required this.onDismissClipboard,
     required this.media,
     required this.probing,
     required this.error,
@@ -33,6 +36,10 @@ class HomeScreen extends StatelessWidget {
     required this.onPickResult,
   });
 
+  /// رابط لاقاه التطبيق في الحافظة، ومعروض في بانر فوق عشان يبان من غير سكرول.
+  final String? clipboardOffer;
+  final VoidCallback onUseClipboard;
+  final VoidCallback onDismissClipboard;
   final MediaInfo? media;
   final bool probing;
   final String? error;
@@ -89,6 +96,12 @@ class HomeScreen extends StatelessWidget {
                 ],
               ),
             ),
+            if (clipboardOffer != null)
+              _ClipboardBanner(
+                url: clipboardOffer!,
+                onUse: onUseClipboard,
+                onDismiss: onDismissClipboard,
+              ),
             const Padding(
               padding: EdgeInsets.fromLTRB(18, 0, 18, 0),
               child: Text('حمّل اللي تحبه، بجودتك.', style: SafiText.meta),
@@ -315,6 +328,86 @@ class _ErrorBox extends StatelessWidget {
                 style: const TextStyle(fontSize: 11.5, height: 1.6, color: Color(0xFFFCA5A5))),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// بانر «فيه رابط في الحافظة». قاعد فوق خالص تحت العنوان، فبيبان من غير
+/// سكرول، وبما إنه جزء من التخطيط مش طبقة عايمة، مابيغطّيش خانة البحث.
+class _ClipboardBanner extends StatelessWidget {
+  const _ClipboardBanner({
+    required this.url,
+    required this.onUse,
+    required this.onDismiss,
+  });
+
+  final String url;
+  final VoidCallback onUse;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
+        decoration: BoxDecoration(
+          color: SafiColors.gold.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(SafiRadius.small),
+          border: Border.all(color: SafiColors.gold.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.link_rounded, size: 16, color: SafiColors.gold),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'فيه رابط في الحافظة',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    url,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textDirection: TextDirection.ltr,
+                    style: SafiText.meta.copyWith(fontSize: 10.5),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            InkWell(
+              onTap: onUse,
+              borderRadius: BorderRadius.circular(SafiRadius.chip),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                decoration: BoxDecoration(
+                  color: SafiColors.gold,
+                  borderRadius: BorderRadius.circular(SafiRadius.chip),
+                ),
+                child: const Text(
+                  'استخدمه',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF14100A),
+                  ),
+                ),
+              ),
+            ),
+            IconButton(
+              onPressed: onDismiss,
+              icon: const Icon(Icons.close_rounded, size: 16, color: SafiColors.muted),
+              visualDensity: VisualDensity.compact,
+              tooltip: 'إغلاق',
+            ),
+          ],
+        ),
       ),
     );
   }
