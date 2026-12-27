@@ -23,7 +23,6 @@ import 'services/ytdlp_service.dart';
 import 'services/youtube_links.dart';
 import 'theme/app_theme.dart';
 import 'widgets/format_sheet.dart';
-import 'widgets/subtitle_confirm.dart';
 import 'widgets/playlist_sheet.dart';
 
 class SafiApp extends StatelessWidget {
@@ -84,6 +83,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   bool _wifiOnly = true;
   // مفتوح افتراضيًا، وبيتقرأ من الإعدادات المحفوظة بعد كده.
   bool _clipboardDetection = true;
+
+  /// لغة الترجمة اللي المستخدم اختارها مرة واحدة في الإعدادات.
+  SubtitleChoice _subtitleChoice = SubtitleChoice.none;
   String _defaultQuality = '1080p';
   EngineStatus? _engine;
   String? _lastClipboardUrl;
@@ -126,6 +128,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   double? _updateProgress;
   Timer? _updatePoll;
   final ApkUpdateDownloader _updateDownloader = ApkUpdateDownloader();
+
+  /// شاشة تثبيت أندرويد بقت على وشك تظهر (أو ظهرت): بنسيب سطر فحص جوجل
+  /// ظاهر للمستخدم لحد ما يرجع للتطبيق أو التحديث يخلص.
+  bool _installerPending = false;
 
   @override
   void initState() {
@@ -182,6 +188,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         _defaultQuality = settings.defaultQuality;
         _wifiOnly = settings.wifiOnly;
         _clipboardDetection = settings.clipboardDetection;
+        _subtitleChoice = subtitleChoiceFromSetting(settings.subtitleLanguage);
         _concurrency = settings.concurrency;
         _queue.limit = settings.concurrency;
         _folders = folders;
@@ -261,6 +268,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         wifiOnly: _wifiOnly,
         clipboardDetection: _clipboardDetection,
         concurrency: _concurrency,
+        subtitleLanguage: subtitleSettingValue(_subtitleChoice),
       ),
     );
   }
@@ -382,6 +390,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       item.etaSeconds = (event['eta'] as num?)?.toInt();
       if (status == 'done') {
         item.phase = DownloadPhase.done;
+        item.merging = false;
         item.percent = 100;
         final files = event['files'];
         if (files is List && files.isNotEmpty && files.first is String) {
@@ -401,6 +410,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       } else if (status == 'error') {
         item.phase = DownloadPhase.failed;
         item.message = event['message'] as String?;
+      } else if (status == 'merging') {
+        item.merging = true;
       } else if (status == 'cancelled') {
         item.phase = DownloadPhase.cancelled;
         item.speedBytesPerSecond = null;
@@ -459,6 +470,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         media: media,
         folder: _folder,
         folders: _folders,
+        subtitleChoice: _subtitleChoice,
         onStart: (option, extras) => _enqueuePlaylist(items, option, extras),
       );
     } on YtdlpUnavailable catch (error) {
@@ -471,12 +483,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// إضافة عناصر القائمة للطابور بجودة واحدة. كل عنصر بياخد مجلد تنزيل
   /// مؤقت لوحده، فالتنضيف بعد كل عنصر بيحصل لوحده.
-  List<DownloadItem> _enqueuePlaylist(
+  Future<List<DownloadItem>> _enqueuePlaylist(
     List<PlaylistItem> items,
     FormatOption option,
     List<DownloadOption> extras, {
     bool switchTab = true,
-  }) {
+  }) async {
+    final effectiveExtras = extras;
     final label = option.kind == FormatKind.audio ? '${option.label} · صوت' : '${option.label} · MP4';
     final created = <DownloadItem>[];
     setState(() {
@@ -494,7 +507,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           audioQuality: option.audioQuality,
           isAudio: option.kind == FormatKind.audio,
           expectedBytes: option.sizeBytes,
-          extras: extras,
+          extras: effectiveExtras,
         );
         _downloads.add(row);
         created.add(row);
@@ -559,11 +572,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         media: media,
         folder: _folder,
         folders: _folders,
-        onStart: (option, extras) {
-          created = _enqueuePlaylist(items, option, extras, switchTab: false);
+        onStart: (option, extras) async {
+          final rows = await _enqueuePlaylist(items, option, extras, switchTab: false);
+          created = rows;
           _youtubeBatch
             ..clear()
-            ..addAll(created);
+            ..addAll(rows);
         },
       );
       return created;
@@ -672,39 +686,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     final media = _media;
     if (media == null) return;
 
-    // الترجمة: بنسأل المحرك الأول هل اللغة المطلوبة موجودة فعلًا. لو موجودة
-    // بنكمّل عادي. لو مفيش غير تلقائية، أو مفيش خالص، بنوقف ونسأل المستخدم
-    // قبل أي تنزيل — مفيش تبديل صامت.
-    var effectiveExtras = extras;
-    final langs = extras
-        .where((extra) => extra.key == '--sub-langs')
-        .map((extra) => extra.value ?? '')
-        .where((value) => value.isNotEmpty)
-        .toList();
-    final choice = langs.isEmpty ? null : subtitleChoiceForLangs(langs.first);
-    if (choice != null && choice != SubtitleChoice.none) {
-      final info = await _service.subtitleInfo(_lastUrl);
-      if (info != null && mounted) {
-        final decision = decideSubtitle(info, choice);
-        if (decision != SubtitleDecision.published) {
-          final proceed = await confirmSubtitleFallback(
-            context,
-            decision: decision,
-            language: subtitleLanguageName(choice),
-          );
-          if (!proceed || !mounted) return;
-          effectiveExtras = decision == SubtitleDecision.automatic
-              ? <DownloadOption>[
-                  ...extras,
-                  const DownloadOption('--write-auto-subs'),
-                ]
-              : extras
-                  .where((extra) => extra.key != '--sub-langs' && extra.key != '--write-subs')
-                  .toList();
-        }
-      }
-    }
-
+    // الترجمة بقت إعداد محفوظ، فمفيش أي فحص قبل التنزيل: الطلب بيتبني من
+    // الإعدادات في شيت الجودة، والتنزيل بيبدأ على طول.
+    final effectiveExtras = extras;
     final item = DownloadItem(
       id: 'pending-${DateTime.now().microsecondsSinceEpoch}',
       title: media.title,
@@ -728,6 +712,24 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     _pumpQueue();
   }
 
+  /// الحجم المتوقع للطلب: فيديو + صوت، لأن الدمج بيكتب الاتنين الأول.
+  int? _expectedBytesFor(FormatOption option) {
+    final video = option.sizeBytes;
+    if (option.kind == FormatKind.audio) return video;
+    final media = _media;
+    int? audio;
+    if (media != null) {
+      for (final format in media.formats) {
+        if (format.kind != FormatKind.audio) continue;
+        final size = format.sizeBytes;
+        if (size == null || size <= 0) continue;
+        if (audio == null || size > audio) audio = size;
+      }
+    }
+    if (video == null) return audio;
+    return video + (audio ?? 0);
+  }
+
   /// بينفّذ التنزيل لعنصر موجود بالفعل، سواء جديد أو بعد إعادة محاولة.
   Future<void> _run(DownloadItem item, FormatOption option, {bool resume = false}) async {
     if (item.isDemo) {
@@ -744,9 +746,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         option: option,
         folder: _folder,
         wifiOnly: _wifiOnly,
-        expectedBytes: option.sizeBytes,
+        expectedBytes: _expectedBytesFor(option),
         stagingKey: stagingKey,
-        resume: resume,
+        resume: resume || (item.stagingKey != null && item.percent > 0),
         extras: item.extras,
         subtitleAuto: item.extras.any((extra) => extra.key == '--write-auto-subs'),
       );
@@ -822,9 +824,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       item.savedPath = null;
       item.speedBytesPerSecond = null;
       item.etaSeconds = null;
-      // إعادة المحاولة بتبدأ من الأول: مجلد المحاولة الفاشلة فيه ملفات ناقصة،
-      // و«--continue» عليها بيرجّع نفس الفشل أو ملف مقطوع.
-      item.stagingKey = null;
+      // بنحافظ على مجلد المحاولة: «--continue» بيكمّل من آخر بايت نزل بدل
+      // ما ينزّل الفيديو كله تاني. لو الملف المؤقت تالف، المحرك بيبدأ من
+      // الأول لوحده.
+      item.merging = false;
     });
     _persistHistory();
     _pumpQueue();
@@ -1097,11 +1100,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       });
       switch (state.phase) {
         case 'installing':
+          setState(() => _installerPending = true);
           _snack('التثبيت شغّال. لو ظهرت شاشة من أندرويد دوس «تثبيت».');
         case 'permission':
+          setState(() => _installerPending = true);
           // النظام بيفتح شاشة السماح بنفسه، والتثبيت بيكمّل أول ما نرجع.
           _snack('اسمح لـ Safi بتثبيت التطبيقات، والتثبيت هيكمّل لوحده أول ما ترجع.');
         case 'done':
+          setState(() => _installerPending = false);
           _snack('التحديث جاهز.');
         default:
           // رسالة عربية واضحة ومعاها زرار محاولة تانية، بدل نص أندرويد الخام
@@ -1228,6 +1234,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                   setState(() => _clipboardDetection = value);
                   _persistSettings();
                 },
+                subtitleChoice: _subtitleChoice,
+                onSubtitleChoice: (value) {
+                  setState(() => _subtitleChoice = value);
+                  _persistSettings();
+                },
                 engine: _engine,
                 appVersion: _appVersion,
                 updateFocusToken: _updateFocusToken,
@@ -1236,6 +1247,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 updateError: _updateError,
                 installingUpdate: _installingUpdate,
                 updateProgress: _updateProgress,
+                installerPending: _installerPending,
                 onInstallUpdate: _installUpdate,
                 engineVersion: _engineVersion,
                 engineUpdatedAt: _engineUpdatedAt,

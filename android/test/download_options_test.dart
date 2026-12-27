@@ -166,32 +166,20 @@ void main() {
     });
   });
 
-  group('فحص الترجمة قبل التنزيل', () {
-    test('ترجمة منشورة بتكمّل من غير سؤال', () {
-      const info = SubtitleAvailability(manual: ['ar'], auto: ['ar', 'en']);
-      expect(decideSubtitle(info, SubtitleChoice.arabic), SubtitleDecision.published);
+
+  group('لغة الترجمة من الإعدادات', () {
+    test('القيمة المحفوظة بتتقري صح', () {
+      expect(subtitleChoiceFromSetting('arabic'), SubtitleChoice.arabic);
+      expect(subtitleChoiceFromSetting('english'), SubtitleChoice.english);
+      expect(subtitleChoiceFromSetting('auto'), SubtitleChoice.auto);
+      expect(subtitleChoiceFromSetting('none'), SubtitleChoice.none);
+      expect(subtitleChoiceFromSetting(''), SubtitleChoice.none);
+      expect(subtitleChoiceFromSetting('كلام غريب'), SubtitleChoice.none);
     });
 
-    test('تلقائية بس بتتسأل', () {
-      const info = SubtitleAvailability(manual: <String>[], auto: ['ar-orig', 'en']);
-      expect(decideSubtitle(info, SubtitleChoice.arabic), SubtitleDecision.automatic);
-    });
-
-    test('مفيش ترجمة خالص بتتسأل', () {
-      const info = SubtitleAvailability(manual: ['de'], auto: ['de']);
-      expect(decideSubtitle(info, SubtitleChoice.arabic), SubtitleDecision.missing);
-    });
-
-    test('اللغة بتتطابق مع الأكواد الفرعية زي en-GB', () {
-      const info = SubtitleAvailability(manual: ['en-GB'], auto: <String>[]);
-      expect(decideSubtitle(info, SubtitleChoice.english), SubtitleDecision.published);
-    });
-
-    test('الاختيار بيتقرا من الأكواد المحفوظة', () {
-      expect(subtitleChoiceForLangs('ar.*'), SubtitleChoice.arabic);
-      expect(subtitleChoiceForLangs('en.*'), SubtitleChoice.english);
-      expect(subtitleChoiceForLangs('ar.*,en.*'), SubtitleChoice.auto);
-      expect(subtitleChoiceForLangs('xx'), isNull);
+    test('الاسم اللي بيتحفظ هو اسم الاختيار', () {
+      expect(subtitleSettingValue(SubtitleChoice.arabic), 'arabic');
+      expect(subtitleSettingValue(SubtitleChoice.none), 'none');
     });
   });
 }

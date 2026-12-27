@@ -111,6 +111,9 @@ class DownloadItem {
   /// مسار ملف الترجمة اللي نزل، لو فيه.
   String? subtitlePath;
 
+  /// التنزيل خلص والمحرك بيدمج الصورة والصوت دلوقتي (مش بيتحفظ في السجل).
+  bool merging = false;
+
   /// اسم مجلد التنزيل المؤقت بتاع العنصر.
   ///
   /// بيتحفظ عشان التكميل بعد الإيقاف المؤقت (أو بعد إعادة تشغيل التطبيق)
@@ -325,6 +328,8 @@ class AppSettings {
     // مفتوح افتراضيًا: أول ما يرجع للتطبيق وفيه رابط منسوخ، البانر بيظهر لوحده.
     this.clipboardDetection = true,
     this.concurrency = 1,
+    // لغة الترجمة المختارة مرة واحدة من الإعدادات: 'none' يعني بدون.
+    this.subtitleLanguage = 'none',
     this.revision = currentRevision,
   });
 
@@ -335,6 +340,9 @@ class AppSettings {
 
   /// عدد التنزيلات في نفس الوقت (١ إلى ٥).
   final int concurrency;
+
+  /// لغة الترجمة الافتراضية: none / arabic / english / auto.
+  final String subtitleLanguage;
 
   /// رقم شكل الإعدادات المحفوظة. بيزيد لما بنغيّر قيمة افتراضية، عشان
   /// الأجهزة اللي عندها إعدادات قديمة تاخد التغيير مرة واحدة بس، وبعدها
@@ -348,6 +356,7 @@ class AppSettings {
     bool? wifiOnly,
     bool? clipboardDetection,
     int? concurrency,
+    String? subtitleLanguage,
     int? revision,
   }) {
     return AppSettings(
@@ -356,6 +365,7 @@ class AppSettings {
       wifiOnly: wifiOnly ?? this.wifiOnly,
       clipboardDetection: clipboardDetection ?? this.clipboardDetection,
       concurrency: concurrency ?? this.concurrency,
+      subtitleLanguage: subtitleLanguage ?? this.subtitleLanguage,
       revision: revision ?? this.revision,
     );
   }
@@ -366,6 +376,7 @@ class AppSettings {
         'wifiOnly': wifiOnly,
         'clipboardDetection': clipboardDetection,
         'concurrency': concurrency,
+        'subtitleLanguage': subtitleLanguage,
         'revision': revision,
       };
 
@@ -389,6 +400,9 @@ class AppSettings {
       concurrency: json['concurrency'] is num
           ? (json['concurrency'] as num).toInt().clamp(1, 5)
           : defaults.concurrency,
+      subtitleLanguage: json['subtitleLanguage'] is String
+          ? json['subtitleLanguage'] as String
+          : defaults.subtitleLanguage,
       revision: AppSettings.currentRevision,
     );
   }

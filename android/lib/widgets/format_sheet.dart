@@ -17,6 +17,7 @@ Future<void> showFormatSheet({
   required String folder,
   required SaveFolders folders,
   required void Function(FormatOption option, List<DownloadOption> extras) onStart,
+  SubtitleChoice subtitleChoice = SubtitleChoice.none,
   bool preferAudio = false,
 }) {
   final audio = media.formats.where((f) => f.kind == FormatKind.audio).toList();
@@ -33,7 +34,8 @@ Future<void> showFormatSheet({
   final hasBoth = video.isNotEmpty && audio.isNotEmpty;
 
   // خيارات إضافية بتتبني في دوال نقية في download_options.dart.
-  SubtitleChoice subtitle = SubtitleChoice.none;
+  // لغة الترجمة بتيجي من الإعدادات، والشيت بيعرضها وبيستخدمها من غير ما يسأل.
+  final SubtitleChoice subtitle = subtitleChoice;
   // مفتوح افتراضيًا: الترجمة جوّه الفيديو، فمفيش ملف يتوه ومش لازم مشغّل معين.
   bool embedSubs = true;
   bool extrasOpen = false;
@@ -228,56 +230,55 @@ Future<void> showFormatSheet({
                               onTap: () => setSheetState(() => extrasOpen = !extrasOpen),
                             ),
                             if (extrasOpen) ...[
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  for (final choice in SubtitleChoice.values)
-                                    _Chip(
-                                      label: choice.label,
-                                      active: subtitle == choice,
-                                      onTap: () => setSheetState(() => subtitle = choice),
-                                    ),
-                                ],
-                              ),
-                              if (subtitle != SubtitleChoice.none)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              'الترجمة جوّه الفيديو',
-                                              style: SafiText.meta.copyWith(
-                                                fontSize: 11.5,
-                                                color: SafiColors.text,
-                                              ),
-                                            ),
-                                          ),
-                                          Switch(
-                                            value: embedSubs,
-                                            onChanged: (value) =>
-                                                setSheetState(() => embedSubs = value),
-                                            activeThumbColor: const Color(0xFF14100A),
-                                            activeTrackColor: SafiColors.gold,
-                                            inactiveThumbColor: Colors.white,
-                                            inactiveTrackColor:
-                                                Colors.white.withValues(alpha: 0.14),
-                                          ),
-                                        ],
-                                      ),
-                                      Text(
-                                        embedSubs
-                                            ? 'الترجمة بتتحط جوّه الفيديو، فبتشتغل معاه في أي مشغّل.'
-                                            : 'ملف الترجمة بينزل جنب الفيديو، وبيشتغل في VLC وMX Player.',
-                                        style: SafiText.meta,
-                                      ),
-                                    ],
+                              if (subtitle == SubtitleChoice.none)
+                                Text(
+                                  'مفيش ترجمة. تختارها مرة واحدة من الإعدادات.',
+                                  style: SafiText.meta,
+                                )
+                              else ...[
+                                Text(
+                                  'الترجمة: ${subtitle.label} · من الإعدادات',
+                                  style: SafiText.meta.copyWith(
+                                    fontSize: 11.5,
+                                    color: SafiColors.text,
                                   ),
                                 ),
+                                const SizedBox(height: 8),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            'الترجمة جوّه الفيديو',
+                                            style: SafiText.meta.copyWith(
+                                              fontSize: 11.5,
+                                              color: SafiColors.text,
+                                            ),
+                                          ),
+                                        ),
+                                        Switch(
+                                          value: embedSubs,
+                                          onChanged: (value) =>
+                                              setSheetState(() => embedSubs = value),
+                                          activeThumbColor: const Color(0xFF14100A),
+                                          activeTrackColor: SafiColors.gold,
+                                          inactiveThumbColor: Colors.white,
+                                          inactiveTrackColor:
+                                              Colors.white.withValues(alpha: 0.14),
+                                        ),
+                                      ],
+                                    ),
+                                    Text(
+                                      embedSubs
+                                          ? 'الترجمة بتتحط جوّه الفيديو، فبتشتغل معاه في أي مشغّل.'
+                                          : 'ملف الترجمة بينزل جنب الفيديو، وبيشتغل في VLC وMX Player.',
+                                      style: SafiText.meta,
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ],
                             const _Divider(),
                             _ExpandRow(
@@ -610,39 +611,6 @@ class _ExpandRow extends StatelessWidget {
   }
 }
 
-class _Chip extends StatelessWidget {
-  const _Chip({required this.label, required this.active, required this.onTap});
-
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: active ? SafiColors.gold.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(SafiRadius.chip),
-          border: Border.all(
-            color: active ? SafiColors.gold.withValues(alpha: 0.5) : SafiColors.edge,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-            color: active ? SafiColors.gold : SafiColors.muted,
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// حقل وقت بصيغة mm:ss.
 /// السطر اللي تحت خانتي «من» و«إلى»: مثال للصيغة، أو ملخص اللي فهمناه.

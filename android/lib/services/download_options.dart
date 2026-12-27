@@ -142,42 +142,13 @@ String? trimProblem(String from, String to, {int? durationSeconds}) {
   return null;
 }
 
-/// الترجمات المتاحة لرابط: أكواد اللغات المنشورة، وأكواد التلقائية.
-class SubtitleAvailability {
-  const SubtitleAvailability({required this.manual, required this.auto});
-
-  final List<String> manual;
-  final List<String> auto;
-}
-
-/// اللي هيحصل للترجمة قبل ما التنزيل يبدأ.
-enum SubtitleDecision { published, automatic, missing }
-
-/// بيرجّع الاختيار اللي بيتوافق مع أكواد `--sub-langs` المحفوظة.
-SubtitleChoice? subtitleChoiceForLangs(String langs) => switch (langs.trim()) {
-      'ar.*' => SubtitleChoice.arabic,
-      'en.*' => SubtitleChoice.english,
-      'ar.*,en.*' => SubtitleChoice.auto,
-      _ => null,
+/// الاختيار اللي جاي من الإعدادات.
+SubtitleChoice subtitleChoiceFromSetting(String value) => switch (value.trim()) {
+      'arabic' => SubtitleChoice.arabic,
+      'english' => SubtitleChoice.english,
+      'auto' => SubtitleChoice.auto,
+      _ => SubtitleChoice.none,
     };
 
-/// بيقرر لو الترجمة المطلوبة موجودة فعلًا للرابط ده.
-///
-/// «عربي» بيتطابق مع ar وar-orig وأي كود بيبدأ بـar-، و«تلقائي» معناه عربي
-/// أو إنجليزي. الفرق بين المنشورة والتلقائية هو اللي بيخلي الواجهة تسأل
-/// المستخدم بدل ما تبدّل من غير ما يقول.
-SubtitleDecision decideSubtitle(SubtitleAvailability info, SubtitleChoice choice) {
-  final wanted = switch (choice) {
-    SubtitleChoice.arabic => const <String>['ar'],
-    SubtitleChoice.english => const <String>['en'],
-    SubtitleChoice.auto => const <String>['ar', 'en'],
-    SubtitleChoice.none => const <String>[],
-  };
-  bool has(List<String> codes) => codes.any((code) {
-        final base = code.trim().toLowerCase();
-        return wanted.any((want) => base == want || base.startsWith('$want-'));
-      });
-  if (has(info.manual)) return SubtitleDecision.published;
-  if (has(info.auto)) return SubtitleDecision.automatic;
-  return SubtitleDecision.missing;
-}
+/// الاسم اللي بيتحفظ في الإعدادات.
+String subtitleSettingValue(SubtitleChoice choice) => choice.name;

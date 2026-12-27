@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../build_flags.dart';
 import '../format_utils.dart';
+import '../services/download_options.dart';
 import '../services/update_service.dart';
 import '../services/ytdlp_service.dart';
 import 'privacy_screen.dart';
@@ -18,6 +19,8 @@ class SettingsScreen extends StatelessWidget {
     required this.onConcurrency,
     required this.clipboardDetection,
     required this.onClipboardDetection,
+    required this.subtitleChoice,
+    required this.onSubtitleChoice,
     required this.onWifiOnly,
     required this.onDefaultQuality,
     required this.onClearHistory,
@@ -33,6 +36,7 @@ class SettingsScreen extends StatelessWidget {
     required this.updateError,
     required this.installingUpdate,
     this.updateProgress,
+    this.installerPending = false,
     required this.onInstallUpdate,
   });
 
@@ -42,6 +46,8 @@ class SettingsScreen extends StatelessWidget {
   final int concurrency;
   final ValueChanged<int> onConcurrency;
   final bool clipboardDetection;
+  final SubtitleChoice subtitleChoice;
+  final ValueChanged<SubtitleChoice> onSubtitleChoice;
   final ValueChanged<bool> onClipboardDetection;
   final ValueChanged<bool> onWifiOnly;
   final ValueChanged<String> onDefaultQuality;
@@ -60,6 +66,9 @@ class SettingsScreen extends StatelessWidget {
   final UpdateInfo? updateInfo;
   final String? updateError;
   final bool installingUpdate;
+
+  /// التنزيل خلص وشاشة تثبيت أندرويد بقت على وشك تظهر (أو ظهرت).
+  final bool installerPending;
   /// نسبة تنزيل التحديث (٠ لـ١) لما يكون شغّال.
   final double? updateProgress;
   final Future<void> Function() onInstallUpdate;
@@ -182,6 +191,47 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+  void _pickSubtitle(BuildContext context) {
+    const options = SubtitleChoice.values;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF141615),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 16, 18, 8),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  'ترجمة الفيديو',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+            for (final option in options)
+              ListTile(
+                title: Text(option.label, style: const TextStyle(fontSize: 13)),
+                trailing: option == subtitleChoice
+                    ? const Icon(Icons.check, size: 18, color: SafiColors.gold)
+                    : null,
+                onTap: () {
+                  onSubtitleChoice(option);
+                  Navigator.of(sheetContext).pop();
+                },
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _confirmClear(BuildContext context) {
     showDialog<void>(
       context: context,
@@ -250,6 +300,11 @@ class SettingsScreen extends StatelessWidget {
               value: '$concurrency',
               onTap: () => _pickConcurrency(context),
             ),
+            _ValueRow(
+              label: 'ترجمة الفيديو',
+              value: subtitleChoice == SubtitleChoice.none ? 'بدون' : subtitleChoice.label,
+              onTap: () => _pickSubtitle(context),
+            ),
             _SwitchRow(label: 'تنزيل على Wi-Fi فقط', value: wifiOnly, onChanged: onWifiOnly),
             _SwitchRow(
               label: 'كشف الروابط في الحافظة',
@@ -298,7 +353,8 @@ class SettingsScreen extends StatelessWidget {
                 error: updateError,
                 installing: installingUpdate,
                 progress: updateProgress,
-                  onInstall: onInstallUpdate,
+                installerPending: installerPending,
+                onInstall: onInstallUpdate,
               ),
             ),
             // نقطة التواصل: صف واحد هادي، وبيفتح شيت فيه واتساب وتيليجرام.
@@ -464,6 +520,7 @@ class _UpdateRow extends StatelessWidget {
     required this.error,
     required this.installing,
     required this.progress,
+    this.installerPending = false,
     required this.onInstall,
   });
 
@@ -473,6 +530,7 @@ class _UpdateRow extends StatelessWidget {
   final String? error;
   final bool installing;
   final double? progress;
+  final bool installerPending;
   final Future<void> Function() onInstall;
 
   @override
@@ -572,6 +630,16 @@ class _UpdateRow extends StatelessWidget {
                       style: TextStyle(fontSize: 10, color: SafiColors.muted),
                     ),
                   ),
+                  // سطر واحد وقت التنزيل والتثبيت بس: جوجل ممكن تسأل سؤال
+                  // فحص، والجواب الصح إنه يكمل من غير فحص.
+                  if (installing || installerPending)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 7),
+                      child: Text(
+                        'لو ظهرت شاشة فحص من جوجل، دوس «التثبيت بدون فحص».',
+                        style: TextStyle(fontSize: 10, height: 1.6, color: SafiColors.muted),
+                      ),
+                    ),
                   SizedBox(
                     height: 34,
                     child: FilledButton(

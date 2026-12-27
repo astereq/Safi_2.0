@@ -123,7 +123,6 @@ class YtdlpPlugin(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "probe" -> probe(call, result)
-            "subtitleInfo" -> subtitleInfo(call, result)
             "download" -> download(call, result)
             "cancel" -> cancel(call.argument<String>("jobId"), result)
             "pause" -> pause(call.argument<String>("jobId"), result)
@@ -170,6 +169,18 @@ class YtdlpPlugin(
             "is not a valid url",
             "unsupported url",
         ).any { text.contains(it) }
+    }
+
+    /// هل ffmpeg متفكّك وجاهز فعلًا؟ الدمج بيعتمد عليه، والفحص هنا قبل ما
+    /// نبدأ تنزيل كبير بدل ما نكتشف المشكلة بعد جيجابايت.
+    private fun ffmpegReady(): Boolean {
+        val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
+        val bin = File(File(packages, "ffmpeg"), "usr/bin")
+        return try {
+            bin.list()?.any { it.startsWith("ffmpeg") } == true
+        } catch (t: Throwable) {
+            false
+        }
     }
 
     /// بيفك أركايف ffmpeg (حوالي ٣٥ م.ب) قبل تشغيل المحرك.
@@ -735,53 +746,6 @@ class YtdlpPlugin(
         return File(movies, "Safi").apply { mkdirs() }
     }
 
-    /// اللغات اللي فيها ترجمة للرابط ده، منشورة والتلقائية لوحدها.
-    ///
-    /// الواجهة بتسأل قبل التنزيل، فمحتاجة تعرف الفرق: لو فيه ترجمة منشورة
-    /// بتنزّل عادي، ولو مفيش غير تلقائية بتسأل المستخدم الأول، ولو مفيش حاجة
-    /// بتسأله إذا كان عايز يكمّل من غير ترجمة.
-    private fun subtitleInfo(call: MethodCall, result: MethodChannel.Result) {
-        val target = try {
-            UrlValidator.check(call.argument<String>("url"))
-        } catch (error: IllegalArgumentException) {
-            result.error("BAD_URL", error.message, null)
-            return
-        }
-        worker.execute {
-            try {
-                ensureInit()
-                val request = YoutubeDLRequest(target)
-                request.addOption("--dump-json")
-                request.addOption("--skip-download")
-                request.addOption("--no-playlist")
-                val response = YoutubeDL.getInstance().execute(request)
-                val line = response.out.lineSequence()
-                    .map { it.trim() }
-                    .firstOrNull { it.startsWith("{") }
-                    ?: throw IllegalStateException("no json for this link")
-                val json = JSONObject(line)
-                fun codes(name: String): List<String> {
-                    val obj = json.optJSONObject(name) ?: return emptyList()
-                    return obj.keys().asSequence().toList()
-                }
-                val payload = mapOf(
-                    "manual" to codes("subtitles"),
-                    "auto" to codes("automatic_captions"),
-                )
-                mainHandler.post { result.success(payload) }
-            } catch (error: Throwable) {
-                // مايفشّلش التنزيل: الواجهة بتعتبر الفشل «مش عارف» وبتكمّل.
-                mainHandler.post {
-                    result.error(
-                        "SUBTITLE_INFO_FAILED",
-                        "${error.javaClass.simpleName}: ${error.message ?: "تعذّر قراءة الترجمات."}",
-                        null,
-                    )
-                }
-            }
-        }
-    }
-
     private fun probe(call: MethodCall, result: MethodChannel.Result) {
         val target = try {
             UrlValidator.check(call.argument<String>("url"))
@@ -954,6 +918,21 @@ class YtdlpPlugin(
         val mode = call.argument<String>("mode") ?: "video"
         // مساحة كفاية قبل ما نبدأ. الفيديو بيتنزّل صورة وصوت وبعدين بيتدمجوا،
         // فالمحتاج ضعف الحجم تقريبًا؛ الصوت محتاج هامش أقل.
+        // الدمج محتاج ffmpeg. لو مش متفكّك، بنحاول نفكّه مرة واحدة، ولو
+        // فشل بنوقف هنا برسالة واضحة بدل ما ننزّل جيجابايت وبعدها نفشل.
+        val willMerge = mode != "audio" && call.argument<String>("formatId")?.isNotBlank() != false
+        if (willMerge && !ffmpegReady()) {
+            prepareFfmpeg()
+            if (!ffmpegReady()) {
+                result.error(
+                    "NO_FFMPEG",
+                    "محرك الدمج مش جاهز على الجهاز، والتنزيل ده محتاج دمج صورة وصوت. " +
+                        "افتح الإعدادات واضغط «تحديث المحرك»، أو نزّل جودة أقل مش محتاجة دمج.",
+                    null,
+                )
+                return
+            }
+        }
         val diskProblem =
             diskProblem((call.argument<Number>("expectedBytes"))?.toLong(), mode != "audio")
         if (diskProblem != null) {
@@ -1106,8 +1085,18 @@ class YtdlpPlugin(
                     note("args (ours): " + request.buildCommand().joinToString(" "))
                     // Function3: (progress: Float, etaInSeconds: Long, line: String).
                     var lastNotified = -1
+                    var mergeNotified = false
                     val response = YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, line ->
                         if (line.isNotBlank()) note("engine> " + line)
+                        // الدمج بيحصل بعد التنزيل، والنسبة بتقف عند ١٠٠٪.
+                        // بنقول للواجهة إنه بيدمج بدل ما تبان واقفة.
+                        if (!mergeNotified &&
+                            (line.contains("[Merger]") || line.contains("Merging formats") ||
+                                line.contains("[ffmpeg]"))
+                        ) {
+                            mergeNotified = true
+                            emit(mapOf("jobId" to jobId, "status" to "merging"))
+                        }
                         emit(
                             mapOf(
                                 "jobId" to jobId,
@@ -1210,20 +1199,46 @@ class YtdlpPlugin(
                 // ننقل اللي نزل للمكان العام، ونرجّع مساره النهائي.
                 val publishFrom = if (mediaFiles(single).isNotEmpty()) single else staging
 
-                // الترجمة: الواجهة سألت المستخدم قبل ما التنزيل يبدأ، فإحنا
-                // هنا بننفّذ اللي اتقرر بس: مفيش أي تبديل صامت لترجمة تلقائية.
+                // الترجمة: مفيش أي فحص قبل التنزيل، فالفيديو بينزل على طول.
+                // بعد ما ينزل، لو مطلوب ترجمة ومفيش ملف ترجمة منشور، بنعمل
+                // طلب رخيص (--skip-download) بيجيب الترجمة التلقائية بس،
+                // ومن غير ما ينزّل الفيديو تاني. كده بنقول للمستخدم الحقيقة:
+                // ترجمة منشورة، ولا تلقائية، ولا مفيش.
                 var subtitleState: String? = null
                 var subtitleSource: File? = null
                 if (subtitleLangs != null) {
                     val found = subtitleFiles(publishFrom).firstOrNull()
                     if (found != null) {
-                        subtitleState = if (subtitleAuto) "auto" else "manual"
+                        subtitleState = "manual"
                         subtitleSource = found
                     } else if (embedSubs) {
                         // الترجمة اتحطت جوّه الفيديو، فمفيش ملف منفصل نتأكد منه.
                         subtitleState = "embedded"
                     } else {
-                        subtitleState = "none"
+                        try {
+                            val autoRequest = YoutubeDLRequest(target)
+                            autoRequest.addOption(
+                                "-o",
+                                File(publishFrom, "%(title).150B [%(id)s].%(ext)s").absolutePath,
+                            )
+                            autoRequest.addOption("--no-playlist")
+                            autoRequest.addOption("--skip-download")
+                            autoRequest.addOption("--write-auto-subs")
+                            autoRequest.addOption("--sub-langs", subtitleLangs)
+                            note("=== subtitle pass (automatic) ===")
+                            val autoResponse = YoutubeDL.getInstance().execute(autoRequest)
+                            note("subtitle pass exitCode: " + autoResponse.exitCode)
+                        } catch (t: Throwable) {
+                            // فشل الترجمة مايفشّلش التنزيل: الفيديو نزل خلاص.
+                            note("subtitle pass failed: " + t.javaClass.name + ": " + t.message)
+                        }
+                        val auto = subtitleFiles(publishFrom).firstOrNull()
+                        if (auto != null) {
+                            subtitleState = "auto"
+                            subtitleSource = auto
+                        } else {
+                            subtitleState = "none"
+                        }
                     }
                 }
 
@@ -1440,12 +1455,16 @@ class YtdlpPlugin(
             // الفيديو ممكن ينزل كملف واحد جاهز بدل الدمج، والملف الواحد أصغر من
             // الصورة + الصوت + المدموج. فبنرفض بس لما حتى الملف الواحد مش هيدخل:
             // الرفض على تقدير الدمج كان بيمنع تنزيلات كانت هتنجح.
+            // الدمج بيكتب ملف جديد والصورة والصوت لسه موجودين، فالمحتاج
+            // وقت الدمج ضعف حجم الملف تقريبًا. الرقم القديم (١.٢) كان بيسمح
+            // بتنزيل يبدأ وبعد جيجابايت يفشل في الدمج.
             val needed =
-                if (merging) (expectedBytes * 1.2).toLong() + 48L * 1024 * 1024
+                if (merging) (expectedBytes * 2.2).toLong() + 64L * 1024 * 1024
                 else (expectedBytes * 1.5).toLong()
             if (available < needed) {
-                "المساحة مش كفاية: محتاج ${formatSize(needed)} وفاضي ${formatSize(available)}. " +
-                    "فضّي مساحة (الدمج بيحتاج ضعف حجم الفيديو مؤقتًا) وجرّب تاني."
+                "المساحة مش كفاية: الدمج محتاج مساحة قد الفيديو مرتين تقريبًا " +
+                    "(محتاج ${formatSize(needed)} وفاضي ${formatSize(available)}). " +
+                    "فضّي شوية مساحة وجرّب تاني."
             } else {
                 null
             }

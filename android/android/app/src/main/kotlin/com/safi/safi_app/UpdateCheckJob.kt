@@ -20,8 +20,14 @@ import java.net.URL
  * أبدًا والتطبيق مقفول. هنا JobScheduler بيفحص كل ٦ ساعات من غير أي مكتبة
  * جديدة، وبيكمّل بعد إعادة تشغيل الجهاز (setPersisted + مستقبل الإقلاع).
  *
- * كل ٦ ساعات اختيار مقصود: أقل مدة مسموحة في أندرويد ١٥ دقيقة، وسقف GitHub
- * للطلبات من غير توكن ٦٠ في الساعة، فإحنا بعيد عن السقف بمسافة كبيرة.
+ * الفحص كل ١٥ دقيقة: ده أقل تكرار بيقبله JobScheduler (JobInfo.MIN_PERIODIC_INTERVAL_MILLIS
+ * = ١٥ دقيقة، وهو نفس الحد في WorkManager). أي حاجة أسرع محتاجة AlarmManager
+ * دقيق أو خدمة في المقدمة أو سيرفر يبعت، وكلهم مش مناسبين هنا.
+ *
+ * عشان التكرار ده ماياكلش سقف GitHub (٦٠ طلب في الساعة للـIP الواحد)، الطلب
+ * بيستخدم ETag: أول مرة بناخد الرد كامل، وبعد كده بنبعت If-None-Match، وGitHub
+ * بيرد ٣٠٤، والردود دي مش بتتحسب في السقف أصلًا. أول طلب بعد كل نشر هو الوحيد
+ * اللي بيتحسب.
  */
 class UpdateCheckJob : JobService() {
 
@@ -41,19 +47,30 @@ class UpdateCheckJob : JobService() {
 
     companion object {
         private const val JOB_ID = 7411
-        private const val INTERVAL_MS = 6L * 60L * 60L * 1000L
+        /// فحص أول واحد بعد التثبيت أو التحديث: مهمة منفصلة بتتنفّذ مرة واحدة.
+        private const val FIRST_JOB_ID = 7412
+        /// أقل تكرار بيقبله أندرويد للمهام الدورية.
+        private const val INTERVAL_MS = 15L * 60L * 1000L
         private const val RELEASES =
             "https://api.github.com/repos/gamalnasserr7-lang/Safi/releases/latest"
         private const val PREFS = "safi_updates"
         private const val KEY_NOTIFIED = "notified_version"
+        private const val KEY_ETAG = "release_etag"
 
         private val versionPattern = Regex("versionCode:\\s*(\\d+)")
 
         /** بيتنادى عند كل فتح للتطبيق: إعادة الجدولة بنفس الرقم بتحدّث المهمة مش بتكرّرها. */
         fun schedule(context: Context) {
             try {
-                val job = JobInfo.Builder(JOB_ID, ComponentName(context, UpdateCheckJob::class.java))
-                    .setPeriodic(INTERVAL_MS)
+                val builder = JobInfo.Builder(
+                    JOB_ID,
+                    ComponentName(context, UpdateCheckJob::class.java),
+                )
+                // مدة + مرونة: المرونة بتخلي النظام يجمّع الفحوص مع بعضها بدل ما
+                // يصحّي الجهاز كل ربع ساعة بالظبط، فالنتيجة إن الإشعار ممكن
+                // يتأخر دقايق قليلة. (الصيغة دي من API 24، وأقل إصدار عندنا 24.)
+                builder.setPeriodic(INTERVAL_MS, JobInfo.getMinFlexMillis())
+                val job = builder
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPersisted(true)
                     .build()
@@ -64,10 +81,35 @@ class UpdateCheckJob : JobService() {
             }
         }
 
+        /**
+         * فحص واحد بعد شوية: بيتنادى أول ما التطبيق يتثبّت أو يتحدّث.
+         *
+         * من غير كده الجهاز اللي لسه متثبّت بيستنى دورة كاملة (١٥ دقيقة) قبل
+         * ما يعرف إن فيه نسخة جديدة، وده بالظبط الوقت اللي المستخدم بيفتح فيه
+         * التطبيق أول مرة.
+         */
+        fun scheduleFirstCheck(context: Context, delayMs: Long = 0L) {
+            try {
+                val builder = JobInfo.Builder(
+                    FIRST_JOB_ID,
+                    ComponentName(context, UpdateCheckJob::class.java),
+                ).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                if (delayMs > 0L) {
+                    builder.setMinimumLatency(delayMs)
+                } else {
+                    builder.setOverrideDeadline(0)
+                }
+                val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+                scheduler.schedule(builder.build())
+            } catch (t: Throwable) {
+                // مهمة اختيارية: الفحص الدوري بيلحقها.
+            }
+        }
+
         /** فحص واحد: بيقارن رقم الإصدار اللي في صفحة الإصدارات بالمثبّت. */
         fun check(context: Context) {
             if (!UpdateNotifications.canPost(context)) return
-            val remote = versionCodeIn(fetch()) ?: return
+            val remote = versionCodeIn(fetch(context)) ?: return
             val current = installedVersionCode(context)
             if (remote <= current) {
                 UpdateNotifications.clear(context)
@@ -81,16 +123,26 @@ class UpdateCheckJob : JobService() {
             UpdateNotifications.showAvailable(context, remote)
         }
 
-        private fun fetch(): String? {
+        private fun fetch(context: Context): String? {
             var connection: HttpURLConnection? = null
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             return try {
                 connection = (URL(RELEASES).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15_000
                     readTimeout = 20_000
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("User-Agent", "Safi-Android")
+                    // الطلب الشرطي: لو مفيش جديد، GitHub بيرد ٣٠٤، والردود دي
+                    // مش بتتحسب في سقف الطلبات. ده اللي بيخلي الفحص كل ربع
+                    // ساعة آمن من غير توكن.
+                    prefs.getString(KEY_ETAG, null)?.let { setRequestProperty("If-None-Match", it) }
                 }
-                if (connection.responseCode != 200) return null
+                val code = connection.responseCode
+                if (code == HttpURLConnection.HTTP_NOT_MODIFIED) return null
+                if (code != 200) return null
+                connection.getHeaderField("ETag")?.let { tag ->
+                    prefs.edit().putString(KEY_ETAG, tag).apply()
+                }
                 connection.inputStream.bufferedReader().use { it.readText() }
             } catch (t: Throwable) {
                 null
@@ -129,11 +181,22 @@ class UpdateCheckJob : JobService() {
     }
 }
 
-/** بعد إعادة تشغيل الجهاز المهمة بتضيع، فبنجدولها تاني. */
+/**
+ * بعد إعادة تشغيل الجهاز المهمة بتضيع، فبنجدولها تاني.
+ *
+ * ونفس المستقبل بياخد إشعار «التطبيق اتحدّث» (ACTION_MY_PACKAGE_REPLACED)،
+ * فبنجدول فحص فوري: الجهاز اللي لسه متثبّت يعرف بالنسخة الجديدة على طول بدل
+ * ما يستنى أول دورة.
+ */
 class UpdateBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         if (context == null) return
-        if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
-        UpdateCheckJob.schedule(context)
+        when (intent?.action) {
+            Intent.ACTION_BOOT_COMPLETED -> UpdateCheckJob.schedule(context)
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                UpdateCheckJob.schedule(context)
+                UpdateCheckJob.scheduleFirstCheck(context)
+            }
+        }
     }
 }

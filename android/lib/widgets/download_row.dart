@@ -106,7 +106,10 @@ class DownloadRow extends StatelessWidget {
           ),
           if (active || done || item.isPaused) ...[
             const SizedBox(height: 11),
-            _bar(accent, active || item.isPaused ? item.percent / 100 : 1),
+            if (item.merging && item.phase == DownloadPhase.running)
+              _indeterminateBar(accent)
+            else
+              _bar(accent, active || item.isPaused ? item.percent / 100 : 1),
           ],
           if (failed && SafiBuild.developerTools) ...[
             const SizedBox(height: 10),
@@ -164,6 +167,19 @@ class DownloadRow extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+
+  /// شريط بيمشي من غير نسبة: الدمج مش بيبلّغ نسبة، فالشريط الواقف عند
+  /// ١٠٠٪ كان بيبان كأنه واقف.
+  Widget _indeterminateBar(Color color) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(99),
+      child: LinearProgressIndicator(
+        minHeight: 4,
+        backgroundColor: Colors.white.withValues(alpha: 0.07),
+        valueColor: AlwaysStoppedAnimation<Color>(color),
+      ),
     );
   }
 
@@ -416,27 +432,30 @@ class DownloadRow extends StatelessWidget {
 
   /// سطر الترجمة في العنصر اللي خلص: نزلت، ولا تلقائية، ولا مفيش.
   String _subtitleNote() {
-    String? langs;
-    for (final option in item.extras) {
-      if (option.key == '--sub-langs') {
-        langs = option.value ?? '';
-        break;
-      }
-    }
-    if (langs == null || langs.isEmpty) return '';
-    final lang = switch (langs) {
-      'ar.*' => 'عربي',
-      'en.*' => 'إنجليزي',
-      'ar.*,en.*' => 'عربي أو إنجليزي',
-      _ => 'الترجمة',
-    };
+    final lang = _subtitleLang();
+    if (lang == null) return '';
     return switch (item.subtitleState) {
       'manual' => ' · ترجمة $lang',
       'auto' => ' · ترجمة تلقائية من يوتيوب',
       'embedded' => ' · الترجمة جوّه الفيديو',
-      'none' => ' · مفيش ترجمة $lang للفيديو ده',
       _ => '',
     };
+  }
+
+  /// اسم اللغة المطلوبة من الخيارات، أو null لو مفيش ترجمة مطلوبة.
+  String? _subtitleLang() {
+    for (final option in item.extras) {
+      if (option.key != '--sub-langs') continue;
+      final value = option.value ?? '';
+      if (value.isEmpty) return null;
+      return switch (value) {
+        'ar.*' => 'عربي',
+        'en.*' => 'إنجليزي',
+        'ar.*,en.*' => 'عربي أو إنجليزي',
+        _ => 'الترجمة',
+      };
+    }
+    return null;
   }
 
   String _subtitle() {
@@ -446,6 +465,7 @@ class DownloadRow extends StatelessWidget {
       case DownloadPhase.paused:
         return 'متوقف عند ${item.percent.toStringAsFixed(0)}%، والتكميل بيكمّل من نفس النقطة.';
       case DownloadPhase.running:
+        if (item.merging) return 'بيدمج الصورة والصوت…';
         final parts = <String>[
           formatSpeed(item.speedBytesPerSecond),
           formatEta(item.etaSeconds),
@@ -453,6 +473,10 @@ class DownloadRow extends StatelessWidget {
         if (item.isDemo) parts.add('عرض');
         return parts.join(' · ');
       case DownloadPhase.done:
+        if (item.subtitleState == 'none') {
+          final lang = _subtitleLang();
+          if (lang != null) return 'مفيش ترجمة $lang للفيديو ده';
+        }
         return 'محفوظ في مجلد Safi${_subtitleNote()}';
       case DownloadPhase.failed:
         // سبب الفشل مايتعرضش للمستخدم العادي.

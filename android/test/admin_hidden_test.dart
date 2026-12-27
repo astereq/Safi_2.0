@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:safi_app/build_flags.dart';
 import 'package:safi_app/models/models.dart';
 import 'package:safi_app/screens/settings_screen.dart';
+import 'package:safi_app/services/download_options.dart';
 import 'package:safi_app/services/update_service.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
 import 'package:safi_app/widgets/download_row.dart';
@@ -28,6 +29,8 @@ SettingsScreen _settings() => SettingsScreen(
       onConcurrency: (_) {},
       clipboardDetection: false,
       onClipboardDetection: (_) {},
+      subtitleChoice: SubtitleChoice.none,
+      onSubtitleChoice: (_) {},
       onWifiOnly: (_) {},
       onDefaultQuality: (_) {},
       onClearHistory: () {},
