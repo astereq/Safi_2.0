@@ -72,6 +72,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   int _tab = 0;
   bool _probing = false;
   MediaInfo? _media;
+  final ValueNotifier<MediaInfo?> _mediaNotifier = ValueNotifier<MediaInfo?>(null);
   String? _error;
   String _folder = 'Download/Safi';
   SaveFolders _folders = SaveFolders.fallback;
@@ -371,6 +372,27 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       );
 
   void _onProgress(Map<String, dynamic> event) {
+    // تحديث قايمة الجودات: عميل تاني رجّع صورة أكمل من اللي اتعرضت.
+    if (event['type'] == 'formats') {
+      final url = event['url'] as String?;
+      final media = _media;
+      if (url == null || media == null || url != _lastUrl) return;
+      final formats = (event['formats'] as List<dynamic>? ?? const []);
+      if (formats.isEmpty) return;
+      final upgraded = MediaInfo(
+        title: media.title,
+        uploader: media.uploader,
+        source: media.source,
+        durationSeconds: media.durationSeconds,
+        thumbnailUrl: media.thumbnailUrl,
+        formats: formats.map((entry) => FormatOption.fromMap(Map<String, dynamic>.from(entry as Map))).toList(),
+        isDemo: media.isDemo,
+        limited: event['limited'] == true,
+      );
+      setState(() => _media = upgraded);
+      _mediaNotifier.value = upgraded;
+      return;
+    }
     final jobId = event['jobId'] as String?;
     if (jobId == null) return;
     var index = _downloads.indexWhere((item) => item.id == jobId);
@@ -532,11 +554,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       final media = await _service.probe(items.first.url);
       if (!mounted) return;
       setState(() => _media = media);
+      _mediaNotifier.value = media;
       await showFormatSheet(
         context: context,
         media: media,
         folder: _folder,
         folders: _folders,
+        mediaNotifier: _mediaNotifier,
         onStart: (option, extras) => _enqueuePlaylist(items, option, extras),
       );
     } on YtdlpUnavailable catch (error) {
@@ -630,6 +654,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (!mounted) return const <DownloadItem>[];
       setState(() {
         _media = media;
+        _mediaNotifier.value = media;
         _probing = false;
       });
       var created = const <DownloadItem>[];
@@ -638,6 +663,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         media: media,
         folder: _folder,
         folders: _folders,
+        mediaNotifier: _mediaNotifier,
         onStart: (option, extras) async {
           final rows = await _enqueuePlaylist(items, option, extras, switchTab: false);
           created = rows;
@@ -693,6 +719,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _error = null;
       _searchResults = <SearchResult>[];
       _media = null;
+      _mediaNotifier.value = null;
     });
     try {
       final results = await _service.search(query);
@@ -1030,6 +1057,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       folder: _folder,
       folders: _folders,
       preferAudio: preferAudio,
+      mediaNotifier: _mediaNotifier,
       onStart: _startDownload,
     );
   }
@@ -1349,6 +1377,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 }),
                 onSearch: () => setState(() {
                   _media = null;
+                  _mediaNotifier.value = null;
                   _error = null;
                   _searchResults = <SearchResult>[];
                 }),

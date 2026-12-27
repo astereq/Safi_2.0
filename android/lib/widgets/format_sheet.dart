@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
+import '../screens/player_screen.dart';
 import '../services/download_options.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
@@ -18,24 +20,25 @@ Future<void> showFormatSheet({
   required SaveFolders folders,
   required void Function(FormatOption option, List<DownloadOption> extras) onStart,
   bool preferAudio = false,
+  ValueListenable<MediaInfo?>? mediaNotifier,
 }) {
-  final audio = media.formats.where((f) => f.kind == FormatKind.audio).toList();
-  final video = media.formats.where((f) => f.kind == FormatKind.video).toList();
-  // تبويب «الموسيقى» بيفتح الشيت على الصوت جاهز، بدل ما يفتح على الفيديو.
-  FormatOption? selected = preferAudio && audio.isNotEmpty
-      ? audio.first
-      : video.isNotEmpty
-          ? video.first
-          : (audio.isNotEmpty ? audio.first : null);
-
-  // الخيار اللي التاب بيعرضه دلوقتي.
-  FormatKind tab = selected?.kind ?? (video.isNotEmpty ? FormatKind.video : FormatKind.audio);
-  final hasBoth = video.isNotEmpty && audio.isNotEmpty;
+  // القوايم بتتحسب جوّه الباني كل مرة، عشان تحديث الجودات اللي بيوصل من
+  // المحرك يغيّر اللي معروض على طول والشيت مفتوح.
+  List<FormatOption> audio = const <FormatOption>[];
+  List<FormatOption> video = const <FormatOption>[];
+  FormatOption? selected;
+  FormatKind tab = FormatKind.video;
+  bool hasBoth = false;
+  bool seeded = false;
+  StateSetter? refresh;
 
   // خيارات إضافية بتتبني في دوال نقية في download_options.dart.
   bool trimOpen = false;
   final fromController = TextEditingController();
   final toController = TextEditingController();
+
+  void onMediaChanged() => refresh?.call(() {});
+  mediaNotifier?.addListener(onMediaChanged);
 
   return showModalBottomSheet<void>(
     context: context,
@@ -50,6 +53,28 @@ Future<void> showFormatSheet({
     builder: (context) {
       return StatefulBuilder(
         builder: (context, setSheetState) {
+          refresh = setSheetState;
+          final live = mediaNotifier?.value ?? media;
+          audio = live.formats.where((f) => f.kind == FormatKind.audio).toList();
+          video = live.formats.where((f) => f.kind == FormatKind.video).toList();
+          hasBoth = video.isNotEmpty && audio.isNotEmpty;
+          if (!seeded) {
+            seeded = true;
+            tab = preferAudio && audio.isNotEmpty
+                ? FormatKind.audio
+                : (video.isNotEmpty ? FormatKind.video : FormatKind.audio);
+            selected = preferAudio && audio.isNotEmpty
+                ? audio.first
+                : (video.isNotEmpty ? video.first : (audio.isNotEmpty ? audio.first : null));
+          } else if (selected != null &&
+              !live.formats.any((f) => f.formatId == selected!.formatId && f.kind == selected!.kind)) {
+            // القايمة اتغيّرت: الاختيار القديم مش موجود، فبنختار أول واحد.
+            selected = video.isNotEmpty ? video.first : (audio.isNotEmpty ? audio.first : null);
+          }
+          final limitedNow = live.limited;
+          // الستريم اللي جواه صوت هو الوحيد اللي يتشغّل لوحده. لو مفيش،
+          // الصف مايظهرش خالص بدل ما يظهر زرار مايعملش حاجة.
+          final playable = video.where((f) => f.hasAudio && (f.playUrl ?? '').isNotEmpty).firstOrNull;
           final trimError = trimProblem(
             fromController.text,
             toController.text,
@@ -156,6 +181,48 @@ Future<void> showFormatSheet({
                           }),
                         ),
                       ),
+                    if (playable != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () {
+                            final nav = Navigator.of(context);
+                            nav.pop();
+                            nav.push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => PlayerScreen(
+                                  title: live.title,
+                                  url: playable.playUrl!,
+                                  quality: playable.label,
+                                  subtitles: live.subtitles,
+                                ),
+                              ),
+                            );
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                            decoration: BoxDecoration(
+                              color: SafiColors.gold.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: SafiColors.gold),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.play_circle_outline, size: 18, color: SafiColors.gold),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'شاهد دلوقتي · ${playable.label}',
+                                    style: SafiText.label.copyWith(color: SafiColors.gold),
+                                  ),
+                                ),
+                                Text('بدون تنزيل', style: SafiText.meta),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     Flexible(
                       child: SingleChildScrollView(
                         padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
@@ -214,7 +281,7 @@ Future<void> showFormatSheet({
                                 ],
                               ),
                             ),
-                            if (media.limited) ...[
+                            if (limitedNow) ...[
                               Text(
                                 'يوتيوب بيدّي جودات محدودة للفيديو ده دلوقتي. التنزيل شغال عادي، بس القايمة أقصر من المعتاد.',
                                 style: SafiText.meta.copyWith(color: const Color(0xFFE7C87A)),
@@ -289,6 +356,7 @@ Future<void> showFormatSheet({
       );
     },
   ).whenComplete(() {
+    mediaNotifier?.removeListener(onMediaChanged);
     fromController.dispose();
     toController.dispose();
   });

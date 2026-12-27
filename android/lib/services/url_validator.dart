@@ -32,7 +32,53 @@ class UrlValidator {
     if (isLocalOrPrivateHost(uri.host)) {
       return 'الرابط بيشاور على شبكة محلية أو على الجهاز نفسه، وده مش مسموح.';
     }
+    if (isBlockedHost(uri.host)) {
+      return blockedMessage;
+    }
     return null;
+  }
+
+  /// نفس قايمة `BlockedSources.kt` بالحرف. الفحص هنا قبل أي نداء للمحرك،
+  /// فالرابط المرفوض مابيوصلش للمحرك أصلًا.
+  static const List<String> blockedDomains = <String>[
+    'pornhub.com',
+    'xvideos.com',
+    'xnxx.com',
+    'xhamster.com',
+    'xhamster2.com',
+    'redtube.com',
+    'youporn.com',
+    'spankbang.com',
+    'beeg.com',
+    'txxx.com',
+    'hclips.com',
+    'tube8.com',
+    'porntrex.com',
+    'motherless.com',
+    'eporner.com',
+    'sex.com',
+    'brazzers.com',
+    'realitykings.com',
+    'bangbros.com',
+    'naughtyamerica.com',
+    'chaturbate.com',
+    'stripchat.com',
+    'livejasmin.com',
+    'cam4.com',
+    'bongacams.com',
+    'onlyfans.com',
+    'fansly.com',
+    'manyvids.com',
+  ];
+
+  static const String blockedMessage =
+      'الموقع ده مش مسموح في صافي. التطبيق بيرفض مواقع معروفة بس، ومابيفحصش محتوى الفيديو.';
+
+  /// النطاق بيتحجب مع كل نطاق فرعي: m.pornhub.com بيتحجب مع pornhub.com.
+  static bool isBlockedHost(String host) {
+    final value = host.toLowerCase().trim().replaceAll(RegExp(r'\.$'), '');
+    if (value.isEmpty) return false;
+    return blockedDomains.any((domain) => value == domain || value.endsWith('.$domain'));
   }
 
   static bool isAllowed(String? raw) => problem(raw) == null;

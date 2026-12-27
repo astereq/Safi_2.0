@@ -165,8 +165,8 @@ void main() {
     await tester.pumpWidget(_host(_settings()));
     await tester.pump();
 
-    // الخصوصية للمستخدم العادي؛ إصدار المحرك لسه للمطوّر.
-    expect(find.text('الخصوصية'), findsOneWidget);
+    // سطر المصمم في آخر الشاشة، وإصدار المحرك لسه للمطوّر.
+    expect(find.text('Made by Gamal Nasser'), findsOneWidget);
     expect(find.textContaining('إصدار yt-dlp'), findsNothing);
     // اللي المستخدم محتاجه لسه موجود.
     expect(find.text('تحديث المحرك'), findsOneWidget);
@@ -182,7 +182,7 @@ void main() {
     await tester.pumpWidget(_host(_settings()));
     await tester.pump();
 
-    expect(find.text('الخصوصية'), findsOneWidget);
+    expect(find.text('Made by Gamal Nasser'), findsOneWidget);
     expect(find.textContaining('إصدار yt-dlp'), findsOneWidget);
   });
 }

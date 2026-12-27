@@ -1,3 +1,5 @@
+import '../services/subtitles.dart';
+
 enum FormatKind { audio, video }
 
 class FormatOption {
@@ -12,6 +14,7 @@ class FormatOption {
     this.audioFormat,
     this.audioQuality,
     this.hasAudio = false,
+    this.playUrl,
   });
 
   final String id;
@@ -26,6 +29,25 @@ class FormatOption {
 
   /// الستريم ده جواه صوت: ساعتها مش محتاج دمج مع مسار صوت منفصل.
   final bool hasAudio;
+
+  /// رابط تشغيل مباشر (للمشاهدة قبل التنزيل) للستريم اللي جواه صوت.
+  /// بينتهي بعد ساعات، فمش بيتحفظ ولا بيتخزن.
+  final String? playUrl;
+
+  /// قراءة خيار جودة من حدث المحرك (تحديث القايمة بعد الفحص الأول).
+  factory FormatOption.fromMap(Map<String, dynamic> map) => FormatOption(
+        id: map['id'] as String? ?? '',
+        label: map['label'] as String? ?? '',
+        sub: map['sub'] as String? ?? '',
+        kind: map['kind'] == 'audio' ? FormatKind.audio : FormatKind.video,
+        sizeBytes: (map['sizeBytes'] as num?)?.toInt(),
+        height: (map['height'] as num?)?.toInt(),
+        formatId: map['formatId'] as String?,
+        audioFormat: map['audioFormat'] as String?,
+        audioQuality: map['audioQuality'] as String?,
+        hasAudio: map['hasAudio'] == true,
+        playUrl: (map['playUrl'] as String?)?.isEmpty == true ? null : map['playUrl'] as String?,
+      );
 }
 
 class MediaInfo {
@@ -38,6 +60,7 @@ class MediaInfo {
     this.formats = const [],
     this.isDemo = false,
     this.limited = false,
+    this.subtitles = const <SubtitleTrack>[],
   });
 
   final String title;
@@ -51,6 +74,9 @@ class MediaInfo {
   /// يوتيوب رجّع قايمة جودات قصيرة للفيديو ده (استخراج محدود). التنزيل
   /// شغال، بس القايمة أقصر من المعتاد وده بيبان للمستخدم بصراحة.
   final bool limited;
+
+  /// ترجمات الفيديو من نفس الاستخراج اللي جاب الجودات.
+  final List<SubtitleTrack> subtitles;
 }
 
 /// حالة التنزيل. `queued` و`paused` اتضافوا مع الطابور، والقراءة من السجل

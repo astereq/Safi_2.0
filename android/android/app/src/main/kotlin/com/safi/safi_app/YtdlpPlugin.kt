@@ -845,6 +845,8 @@ class YtdlpPlugin(
                 val request = baseRequest(target)
                 request.addOption("--skip-download")
                 request.addOption("--dump-json")
+                // عميل بطيء مايعلّقش الشيت: بنقطع الاتصال بعد ٢٠ ثانية.
+                request.addOption("--socket-timeout", "20")
                 // عميل محدّد: نفس الفيديو من عميل تاني، عشان لو واحد رجّع
                 // قايمة جودات ناقصة نجرب اللي بعده.
                 if (client.isNotEmpty()) {
@@ -894,30 +896,77 @@ class YtdlpPlugin(
      * الفحص والترجمة والجودات كلهم بيقروا من نفس النتيجة دي (ومحفوظة في
      * الكاش)، فمستحيل الفحص يشوف حاجة والتنزيل يشوف حاجة تانية.
      */
-    private fun resolveInfo(target: String): Pair<JSONObject, String> {
+    /**
+     * بيرجّع أول استخراج بسرعة، وبعدها بيكمّل باقي العملاء في الخلفية.
+     *
+     * السبب: المستخدم مش مستعد يستنى أربع استخراجات قبل ما يشوف أي حاجة.
+     * فبنرجّع اللي العميل الافتراضي جابه على طول (الشيت بيفتح فورًا)، ولو
+     * عميل تاني رجّع صورة أكمل بنبعت تحديث للواجهة وهي مفتوحة.
+     */
+    private fun resolveFast(target: String, onUpgrade: (Pair<JSONObject, String>) -> Unit): Pair<JSONObject, String> {
         infoCache[target]?.let { return it }
-        var fallback: Pair<JSONObject, String>? = null
-        var lastError: Throwable? = null
-        for (client in clientOrder) {
+
+        // العميل الافتراضي في خيط لوحده، ومهلة ٥ ثواني: مفيش أي استخراج
+        // مسموح يعلّق الشيت أكتر من كده. اللي بيوصل بعد كده بيكمّل في
+        // الخلفية وبيحدّث القايمة اللي معروضة.
+        val first = java.util.concurrent.CompletableFuture<Pair<JSONObject, String>>()
+        Thread {
             try {
-                val root = dumpJson(target, client, attempts = if (client.isEmpty()) 2 else 1)
-                val pair = root to client.ifEmpty { "default" }
-                if (richEnough(root)) {
-                    if (infoCache.size > 20) infoCache.clear()
-                    infoCache[target] = pair
-                    lastProbeReport += "\nresolved with client=" + pair.second
-                    return pair
-                }
-                if (fallback == null) fallback = pair
+                first.complete(dumpJson(target, "", attempts = 1) to "default")
             } catch (error: Throwable) {
-                lastError = error
+                lastProbeReport += "\ndefault client failed: " + (error.message ?: "").take(600)
+                first.completeExceptionally(error)
+            }
+        }.start()
+
+        // باقي العملاء بالتوازي من أول لحظة، مش بعد ما الأول يخلص.
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+        for (client in clientOrder.filter { it.isNotEmpty() }) {
+            pool.execute {
+                try {
+                    val root = dumpJson(target, client, attempts = 1)
+                    val pair = root to client
+                    if (!richEnough(root)) return@execute
+                    synchronized(infoCache) {
+                        val current = infoCache[target]
+                        if (current != null && richEnough(current.first)) return@execute
+                        remember(target, pair)
+                    }
+                    lastProbeReport += "\nupgraded with client=" + client
+                    onUpgrade(pair)
+                } catch (error: Throwable) {
+                    lastProbeReport += "\nclient " + client + " failed: " + (error.message ?: "").take(400)
+                }
             }
         }
-        val degraded = fallback ?: throw (lastError ?: IllegalStateException("مفيش رد من المحرك."))
-        if (infoCache.size > 20) infoCache.clear()
-        infoCache[target] = degraded
-        lastProbeReport += "\nall clients degraded, using client=" + degraded.second
-        return degraded
+        pool.shutdown()
+
+        val quick = try {
+            first.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (timeout: Throwable) {
+            null
+        }
+        if (quick != null) {
+            remember(target, quick)
+            return quick
+        }
+        val deadline = System.currentTimeMillis() + 3_000
+        while (System.currentTimeMillis() < deadline) {
+            infoCache[target]?.let { return it }
+            try {
+                Thread.sleep(100)
+            } catch (t: InterruptedException) {
+                break
+            }
+        }
+        throw IllegalStateException("المحرك اتأخر في الرد. جرّب تاني.")
+    }
+
+    private fun remember(target: String, pair: Pair<JSONObject, String>) {
+        synchronized(infoCache) {
+            if (infoCache.size > 20) infoCache.clear()
+            infoCache[target] = pair
+        }
     }
 
     /// قايمة الجودات من JSON المحرك: نفس المنطق القديم بس على البيانات الخام،
@@ -975,6 +1024,10 @@ class YtdlpPlugin(
                     "acodec" to format.optString("acodec"),
                     "hasAudio" to hasAudio(format),
                     "sizeBytes" to size,
+                    // رابط التشغيل المباشر للستريم اللي جواه صوت: ده اللي
+                    // بيسمح بالمشاهدة قبل التنزيل. بينتهي بعد ساعات، فمش
+                    // بيتحفظ ولا بيتخزن.
+                    "playUrl" to if (hasAudio(format)) format.optString("url") else "",
                 )
             )
         }
@@ -1027,6 +1080,61 @@ class YtdlpPlugin(
         return formats
     }
 
+    /// تحديث قايمة الجودات للواجهة وهي مفتوحة: بيتبعت لما عميل تاني يرجّع
+    /// صورة أكمل من اللي اتعرضت أول مرة.
+    private fun emitFormats(target: String, root: JSONObject, client: String) {
+        val payload = mapOf(
+            "type" to "formats",
+            "url" to target,
+            "formats" to formatsFromJson(root),
+            "limited" to !richEnough(root),
+            "client" to client,
+            "subtitles" to subtitleTracksFrom(root),
+        )
+        mainHandler.post { events?.success(payload) }
+    }
+
+    /**
+     * ترجمات الفيديو من نفس استخراج الجودات: مفيش أي نداء تاني للمحرك، فلو
+     * الفحص نجح الترجمة جاية معاه، ولو فشل مفيش ترجمة أصلًا.
+     * العربي الأول، وبعده الإنجليزي، وبعده الباقي، والتلقائي معلّم.
+     */
+    /// ترتيب اللغات: عربي، إنجليزي، وبعدهم أي لغة تانية.
+    private fun subtitlePriority(code: String): Int = when {
+        code.startsWith("ar") -> 0
+        code.startsWith("en") -> 1
+        else -> 2
+    }
+
+    private fun subtitleTracksFrom(root: JSONObject): List<Map<String, Any?>> {
+        val tracks = mutableListOf<Map<String, Any?>>()
+        val seen = mutableSetOf<String>()
+        fun collect(source: JSONObject?, automatic: Boolean) {
+            if (source == null) return
+            val keys = source.keys()
+            while (keys.hasNext()) {
+                val code = keys.next()
+                if (code.isNullOrBlank() || !seen.add(code)) continue
+                val list = source.optJSONArray(code)
+                val first = list?.optJSONObject(0)
+                val name = first?.optString("name").orEmpty().ifBlank { code }
+                tracks.add(
+                    mapOf(
+                        "code" to code,
+                        "name" to name,
+                        "auto" to automatic,
+                        "url" to first?.optString("url").orEmpty(),
+                    )
+                )
+            }
+        }
+        collect(root.optJSONObject("subtitles"), false)
+        collect(root.optJSONObject("automatic_captions"), true)
+        return tracks.sortedWith(
+            compareBy({ subtitlePriority(it["code"] as String) }, { it["code"] as String })
+        )
+    }
+
     private fun probe(call: MethodCall, result: MethodChannel.Result) {
         val target = try {
             UrlValidator.check(call.argument<String>("url"))
@@ -1038,7 +1146,9 @@ class YtdlpPlugin(
             try {
                 ensureInit()
                 val resolved = try {
-                    resolveInfo(target)
+                    resolveFast(target) { upgrade ->
+                        emitFormats(target, upgrade.first, upgrade.second)
+                    }
                 } catch (error: Throwable) {
                     lastProbeReport = "resolve failed: " + error.javaClass.simpleName + ": " +
                         (error.message ?: "").take(2000)
@@ -1048,6 +1158,16 @@ class YtdlpPlugin(
                 if (resolved != null) {
                     val root = resolved.first
                     val client = resolved.second
+                    // الرابط النهائي بعد أي تحويل: لو نطاق مرفوض، بنرفض هنا
+                    // كمان، عشان المختصرات اللي بتحوّل لموقع مرفوض ماتعديش.
+                    val finalUrl = root.optString("webpage_url").ifEmpty { target }
+                    if (BlockedSources.blockedDomain(finalUrl) != null) {
+                        synchronized(infoCache) { infoCache.remove(target) }
+                        mainHandler.post {
+                            result.error("BLOCKED", BlockedSources.REFUSAL_MESSAGE, null)
+                        }
+                        return@execute
+                    }
                     val limited = !richEnough(root)
                     val jsonFormats = root.optJSONArray("formats")?.length() ?: 0
                     lastProbeReport = "probe json: client=" + client + " formats=" + jsonFormats +
@@ -1061,6 +1181,7 @@ class YtdlpPlugin(
                         "formats" to formatsFromJson(root),
                         "limited" to limited,
                         "client" to client,
+                        "subtitles" to subtitleTracksFrom(root),
                     )
                 } else {
                     @Suppress("DEPRECATION")
@@ -1075,6 +1196,7 @@ class YtdlpPlugin(
                         "formats" to buildFormats(info),
                         "limited" to ((info.formats?.size ?: 0) <= 3),
                         "client" to "library",
+                        "subtitles" to emptyList<Map<String, Any?>>(),
                     )
                 }
                 mainHandler.post { result.success(payload) }

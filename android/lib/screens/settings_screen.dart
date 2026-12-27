@@ -4,9 +4,9 @@ import '../build_flags.dart';
 import '../format_utils.dart';
 import '../services/update_service.dart';
 import '../services/ytdlp_service.dart';
-import 'privacy_screen.dart';
 import '../widgets/contact_sheet.dart';
 import '../theme/app_theme.dart';
+import 'privacy_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
@@ -294,14 +294,6 @@ class SettingsScreen extends StatelessWidget {
           title: 'عن التطبيق',
           children: [
             const _ValueRow(label: 'بدون إعلانات ولا تتبع', value: 'دائمًا'),
-            _ActionRow(
-              label: 'الخصوصية',
-              hint: 'إيه اللي بيتحفظ، وإيه اللي بيطلع من الجهاز',
-              icon: Icons.shield_outlined,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const PrivacyScreen()),
-              ),
-            ),
             _EngineRow(engine: engine),
             _EngineUpdateRow(
               version: engineVersion,
@@ -334,7 +326,25 @@ class SettingsScreen extends StatelessWidget {
               icon: Icons.mail_outline_rounded,
               onTap: () => showContactSheet(context),
             ),
+            // بيان الخصوصية في آخر المجموعة: الشاشة بتخلص بالخصوصية وبعدها
+            // سطر المصمم.
+            _ActionRow(
+              label: 'الخصوصية',
+              hint: 'إيه اللي بيتحفظ، وإيه اللي بيطلع من الجهاز',
+              icon: Icons.shield_outlined,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const PrivacyScreen()),
+              ),
+            ),
           ],
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(18, 18, 18, 6),
+          child: Text(
+            'Made by Gamal Nasser',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 10.5, color: SafiColors.muted, letterSpacing: 0.2),
+          ),
         ),
       ],
     );

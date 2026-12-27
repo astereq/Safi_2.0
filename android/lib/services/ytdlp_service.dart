@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import '../models/models.dart';
+import 'subtitles.dart';
 
 /// نتيجة فحص المحرك عند بدء التطبيق.
 class EngineStatus {
@@ -107,13 +108,20 @@ class YtdlpService {
     }
   }
 
+  // كاش في الجلسة: نفس الرابط يتفتح تاني من غير أي نداء للمحرك.
+  final Map<String, MediaInfo> _probeCache = <String, MediaInfo>{};
+
   Future<MediaInfo> probe(String url) async {
+    final cached = _probeCache[url];
+    if (cached != null) return cached;
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>('probe', {'url': url});
       if (raw == null) {
         throw const YtdlpUnavailable('لم يرجع المحرك أي بيانات عن الرابط.');
       }
-      return _mediaFromMap(raw);
+      final media = _mediaFromMap(raw);
+      _probeCache[url] = media;
+      return media;
     } on MissingPluginException {
       _demo = true;
       return demoMedia(url);
@@ -438,6 +446,7 @@ class YtdlpService {
           audioFormat: map['audioFormat'] as String?,
           audioQuality: map['audioQuality'] as String?,
           hasAudio: map['hasAudio'] == true,
+          playUrl: (map['playUrl'] as String?)?.isEmpty == true ? null : map['playUrl'] as String?,
         ),
       );
     }
@@ -449,6 +458,10 @@ class YtdlpService {
       thumbnailUrl: raw['thumbnailUrl'] as String?,
       formats: formats,
       limited: raw['limited'] == true,
+      subtitles: (raw['subtitles'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map((entry) => SubtitleTrack.fromMap(Map<String, dynamic>.from(entry)))
+          .toList(),
     );
   }
 
