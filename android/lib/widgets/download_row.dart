@@ -25,6 +25,7 @@ class DownloadRow extends StatelessWidget {
     this.onResume,
     this.onMoveUp,
     this.onMoveDown,
+    this.onDetails,
   });
 
   final DownloadItem item;
@@ -42,6 +43,9 @@ class DownloadRow extends StatelessWidget {
   /// تحريك العنصر في الطابور. بيظهر بس للعناصر اللي في الانتظار.
   final VoidCallback? onMoveUp;
   final VoidCallback? onMoveDown;
+
+  /// فتح شيت التفاصيل: الضغط على اسم الملف بيفتحه.
+  final VoidCallback? onDetails;
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +91,13 @@ class DownloadRow extends StatelessWidget {
             children: [
               _StateBadge(phase: phase, accent: accent),
               const SizedBox(width: 10),
-              Expanded(child: _headline(failed: failed, active: active, accent: accent)),
+              Expanded(
+                child: GestureDetector(
+                  onTap: onDetails,
+                  behavior: HitTestBehavior.opaque,
+                  child: _headline(failed: failed, active: active, accent: accent),
+                ),
+              ),
               if (active) ...[
                 const SizedBox(width: 8),
                 Text('${item.percent.toStringAsFixed(0)}%', style: SafiText.percent),

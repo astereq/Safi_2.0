@@ -75,24 +75,6 @@ class HomeScreen extends StatelessWidget {
                     child: Text('Safi',
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: SafiText.title),
                   ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: SafiColors.gold.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: const Text(
-                      '1.0',
-                      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: SafiColors.gold),
-                    ),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    onPressed: onMore,
-                    icon: const Icon(Icons.settings_outlined, size: 20, color: SafiColors.muted),
-                    tooltip: 'الإعدادات',
-                  ),
                 ],
               ),
             ),

@@ -18,7 +18,7 @@ class UpdatePlugin(private val context: Context, messenger: BinaryMessenger) {
     fun register() {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "start" -> start(call.argument<String>("url"), result)
+                "start" -> start(call.argument<String>("url"), call.argument<Number>("size"), result)
                 "state" -> result.success(state())
                 "cancel" -> {
                     UpdateDownloadService.cancel(context)
@@ -29,7 +29,7 @@ class UpdatePlugin(private val context: Context, messenger: BinaryMessenger) {
         }
     }
 
-    private fun start(rawUrl: String?, result: MethodChannel.Result) {
+    private fun start(rawUrl: String?, rawSize: Number?, result: MethodChannel.Result) {
         val url = try {
             UrlValidator.check(rawUrl)
         } catch (error: IllegalArgumentException) {
@@ -40,7 +40,9 @@ class UpdatePlugin(private val context: Context, messenger: BinaryMessenger) {
             result.error("BAD_URL", "تحديث التطبيق لازم يكون من https.", null)
             return
         }
-        UpdateDownloadService.start(context, url)
+        // الحجم المتوقع جاي من صفحة الإصدارات على GitHub: هو مرجع التحقق
+        // بعد التنزيل، فمن غيره الملف الناقص بيعدّي.
+        UpdateDownloadService.start(context, url, rawSize?.toLong() ?: 0L)
         result.success(true)
     }
 

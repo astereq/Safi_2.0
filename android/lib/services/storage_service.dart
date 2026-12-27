@@ -14,6 +14,7 @@ class StorageService {
   static const String engineUpdatedKey = 'engine.lastUpdate.v1';
   static const String engineVersionKey = 'engine.version.v1';
   static const String onboardingKey = 'onboarding.done.v1';
+  static const String welcomeKey = 'welcome.done.v1';
 
   /// أقصى عدد عناصر في السجل. الأقدم بيتمسح أول.
   static const int maxHistory = 200;
@@ -74,6 +75,17 @@ class StorageService {
   Future<void> markOnboardingDone() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(onboardingKey, true);
+  }
+
+  /// صفحة الترحيب بتظهر مرة واحدة في العمر، مش في كل فتح.
+  Future<bool> isWelcomeDone() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(welcomeKey) ?? false;
+  }
+
+  Future<void> markWelcomeDone() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(welcomeKey, true);
   }
 
   /// هل فيه إعدادات محفوظة أصلًا؟ أول تشغيل لأ.

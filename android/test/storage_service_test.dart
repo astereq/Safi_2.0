@@ -148,7 +148,9 @@ void main() {
       final settings = await storage.loadSettings();
       expect(settings.folder, 'Download/Safi');
       expect(settings.defaultQuality, '1080p');
-      expect(settings.wifiOnly, isTrue);
+      // «واي فاي فقط» مقفولة افتراضيًا: التنزيل على أي شبكة لحد ما المستخدم
+      // يفعّلها بنفسه.
+      expect(settings.wifiOnly, isFalse);
       expect(settings.clipboardDetection, isFalse);
     });
 
@@ -177,7 +179,7 @@ void main() {
       });
       final settings = await storage.loadSettings();
       expect(settings.folder, 'Download/Safi');
-      expect(settings.wifiOnly, isTrue);
+      expect(settings.wifiOnly, isFalse);
       expect(settings.clipboardDetection, isTrue);
       expect(settings.defaultQuality, '1080p');
     });

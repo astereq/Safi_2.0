@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
 import java.io.File
@@ -80,6 +82,10 @@ class UpdateDownloadService : Service() {
         private const val ACTION_START = "safi.update.START"
         private const val ACTION_CANCEL = "safi.update.CANCEL"
         private const val EXTRA_URL = "url"
+        private const val EXTRA_SIZE = "expectedSize"
+
+        /// عدد المحاولات: أول مرة + محاولتين تلقائي بعد فشل التحقق.
+        private const val MAX_ATTEMPTS = 3
 
         private val cancelled = AtomicBoolean(false)
 
@@ -87,12 +93,16 @@ class UpdateDownloadService : Service() {
         private var lastPercent = -1
         private var lastNotifyAt = 0L
 
-        fun start(context: Context, url: String) {
+        /** رقم المحاولة الحالية، بيظهر في الإشعار لو فيه إعادة محاولة. */
+        private var attemptNumber = 1
+
+        fun start(context: Context, url: String, expectedSize: Long) {
             UpdateProgress.begin()
             cancelled.set(false)
             val intent = Intent(context, UpdateDownloadService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_URL, url)
+                putExtra(EXTRA_SIZE, expectedSize)
             }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -149,8 +159,9 @@ class UpdateDownloadService : Service() {
                 }
                 // لازم startForeground فورًا بعد startForegroundService، وإلا
                 // النظام بيرمي استثناء وبيقتل الخدمة.
+                val expected = intent.getLongExtra(EXTRA_SIZE, 0L)
                 startForeground(NOTIFICATION_ID, build(0, 0, 0))
-                Thread { download(url) }.start()
+                Thread { download(url, expected) }.start()
             }
             ACTION_CANCEL -> {
                 cancelled.set(true)
@@ -161,50 +172,154 @@ class UpdateDownloadService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun download(url: String) {
-        var target: File? = null
-        try {
-            val dir = File(cacheDir, "updates").apply { mkdirs() }
-            target = File(dir, "safi-update.apk")
-            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 20_000
-                readTimeout = 60_000
-                instanceFollowRedirects = true
-                requestMethod = "GET"
+    /// بينزّل النسخة، ويتأكد إنها كاملة وسليمة، ويعيد المحاولة لوحدها.
+    ///
+    /// المشكلة اللي الدالة دي بتقفلها: تنزيل بيتقطع في النص، الملف بيبقى ناقص،
+    /// وأندرويد بيقول «الحزمة غير صالحة» من غير ما حد يفهم السبب. فالتحقق هنا
+    /// مش رفاهية: الحجم لازم يطابق حجم الـasset من GitHub، والملف لازم يتقرأ
+    /// كحزمة صالحة، وشهادته لازم تكون نفس شهادة التطبيق المثبّت. لو أي شرط
+    /// فشل، الملف بيتحذف والمحاولة بتتكرر، ومفيش رسالة خام من أندرويد بتوصل
+    /// للمستخدم.
+    private fun download(url: String, expected: Long) {
+        var message = "النسخة اللي نزلت مش كاملة. جرّب تنزّلها تاني."
+        for (attempt in 1..MAX_ATTEMPTS) {
+            if (cancelled.get()) {
+                UpdateProgress.finish(UpdateProgress.FAILED, "اتلغى التنزيل.")
+                finish()
+                return
             }
-            val length = connection.contentLengthLong
-            UpdateProgress.total = if (length > 0) length else 0
-            connection.inputStream.use { input ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var done = 0L
-                    while (true) {
-                        if (cancelled.get()) throw IllegalStateException("اتلغى التنزيل.")
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                        done += read
-                        UpdateProgress.downloaded = done
-                        notifyProgress(done, UpdateProgress.total)
+            attemptNumber = attempt
+            var target: File? = null
+            try {
+                target = fetch(url, attempt)
+                val problem = verify(target, expected)
+                if (problem == null) {
+                    val status = InstallGate.install(this, target.absolutePath)
+                    val phase = when (status) {
+                        "permission" -> UpdateProgress.PERMISSION
+                        "installing" -> UpdateProgress.INSTALLING
+                        else -> UpdateProgress.FAILED
                     }
+                    UpdateProgress.finish(
+                        phase,
+                        if (status == "failed") "مقدرتش أفتح شاشة التثبيت." else null,
+                    )
+                    finish()
+                    return
+                }
+                message = problem
+                target.delete()
+            } catch (t: Throwable) {
+                message = "النسخة اللي نزلت مش كاملة. جرّب تنزّلها تاني."
+                try {
+                    target?.delete()
+                } catch (ignored: Throwable) {
+                    // الملف مش موجود أصلًا.
                 }
             }
-            connection.disconnect()
-            if (!target.exists() || target.length() < 1_000_000L) {
-                throw IllegalStateException("الملف اللي نزل مش نسخة تطبيق صالحة.")
+            if (attempt < MAX_ATTEMPTS) {
+                UpdateProgress.downloaded = 0
+                UpdateProgress.phase = UpdateProgress.DOWNLOADING
+                notifyProgress(0, UpdateProgress.total)
+                try {
+                    Thread.sleep(800)
+                } catch (ignored: InterruptedException) {
+                    // هنكمّل المحاولة الجاية على طول.
+                }
             }
-            // نفس مسار التثبيت القديم بالظبط: InstallGate بيتعامل مع إذن
-            // «تثبيت تطبيقات غير معروفة» ويكمّل أول ما المستخدم يرجع.
-            val status = InstallGate.install(this, target.absolutePath)
-            UpdateProgress.finish(
-                if (status == "permission") UpdateProgress.PERMISSION else if (status == "installing") UpdateProgress.INSTALLING else UpdateProgress.FAILED,
-                if (status == "failed") "مش قادر أفتح شاشة التثبيت." else null,
-            )
-        } catch (t: Throwable) {
-            val name = t.javaClass.simpleName.ifBlank { t.javaClass.name }
-            UpdateProgress.finish(UpdateProgress.FAILED, "$name: ${t.message ?: "بدون تفاصيل"}")
         }
+        UpdateProgress.finish(UpdateProgress.FAILED, message)
         finish()
+    }
+
+    /// تنزيل واحد من غير تحقق. بيرجّع الملف اللي نزل.
+    private fun fetch(url: String, attempt: Int): File {
+        val dir = File(cacheDir, "updates").apply { mkdirs() }
+        val target = File(dir, "safi-update.apk")
+        if (target.exists()) target.delete()
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 60_000
+            instanceFollowRedirects = true
+            requestMethod = "GET"
+        }
+        val length = connection.contentLengthLong
+        UpdateProgress.total = if (length > 0) length else 0
+        UpdateProgress.downloaded = 0
+        UpdateProgress.phase = UpdateProgress.DOWNLOADING
+        connection.inputStream.use { input ->
+            target.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                var done = 0L
+                while (true) {
+                    if (cancelled.get()) throw IllegalStateException("cancelled")
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    output.write(buffer, 0, read)
+                    done += read
+                    UpdateProgress.downloaded = done
+                    notifyProgress(done, UpdateProgress.total)
+                }
+            }
+        }
+        connection.disconnect()
+        return target
+    }
+
+    /**
+     * التحقق قبل التثبيت. بترجّع رسالة عربية لو فيه مشكلة، أو null لو كله تمام.
+     *
+     * الشروط: الحجم زي ما GitHub قاله، الملف بيتقرأ كحزمة، اسم الحزمة هو نفسه،
+     * والشهادة هي نفس شهادة النسخة المثبّتة (يعني ملف مش متعدّل).
+     */
+    private fun verify(path: File, expected: Long): String? {
+        if (!path.exists()) return "النسخة اللي نزلت مش كاملة. جرّب تنزّلها تاني."
+        if (path.length() < 1_000_000L) return "النسخة اللي نزلت مش كاملة. جرّب تنزّلها تاني."
+        if (expected > 0 && path.length() != expected) {
+            return "النسخة اللي نزلت مش كاملة. جرّب تنزّلها تاني."
+        }
+        val manager = packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val archive = try {
+            manager.getPackageArchiveInfo(path.absolutePath, flags)
+        } catch (t: Throwable) {
+            null
+        } ?: return "النسخة اللي نزلت مش سليمة. جرّب تنزّلها تاني."
+        if (archive.packageName != packageName) {
+            return "النسخة اللي نزلت مش بتاعة التطبيق ده."
+        }
+        val archiveCerts = certificates(archive)
+            ?: return "النسخة اللي نزلت مش سليمة. جرّب تنزّلها تاني."
+        val installed = try {
+            manager.getPackageInfo(packageName, flags)
+        } catch (t: Throwable) {
+            null
+        } ?: return null
+        val installedCerts = certificates(installed) ?: return null
+        val same = archiveCerts.isNotEmpty() &&
+            installedCerts.isNotEmpty() &&
+            archiveCerts[0].contentEquals(installedCerts[0])
+        return if (same) null else "النسخة اللي نزلت مش من نفس المصدر. مش هثبتها."
+    }
+
+    private fun certificates(info: PackageInfo): List<ByteArray>? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signing = info.signingInfo ?: return null
+            val signers = if (signing.hasMultipleSigners()) {
+                signing.apkContentsSigners
+            } else {
+                signing.signingCertificateHistory
+            }
+            return signers?.map { it.toByteArray() }
+        }
+        @Suppress("DEPRECATION")
+        val signatures = info.signatures ?: return null
+        return signatures.map { it.toByteArray() }
     }
 
     /** الإشعار بياخد تحديث كل ~٤٠٠ مللي أو كل نسبة جديدة، مش مع كل بلوك. */
@@ -244,9 +359,10 @@ class UpdateDownloadService : Service() {
             Notification.Builder(this)
         }
         val sizes = if (total > 0) " · ${megabytes(done)} من ${megabytes(total)}" else ""
+        val retry = if (attemptNumber > 1) " · محاولة $attemptNumber من $MAX_ATTEMPTS" else ""
         builder
             .setContentTitle("Safi — بيتنزّل التحديث")
-            .setContentText("$percent%$sizes")
+            .setContentText("$percent%$sizes$retry")
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentIntent(open)
             .setOnlyAlertOnce(true)

@@ -306,7 +306,8 @@ class AppSettings {
   const AppSettings({
     this.folder = 'Download/Safi',
     this.defaultQuality = '1080p',
-    this.wifiOnly = true,
+    // مقفول افتراضيًا: التنزيل على أي شبكة، والمستخدم هو اللي يفعّله.
+    this.wifiOnly = false,
     this.clipboardDetection = false,
     this.concurrency = 1,
   });

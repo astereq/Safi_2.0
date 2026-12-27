@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,7 +8,6 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'models/models.dart';
 import 'screens/downloads_screen.dart';
-import 'screens/first_run_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/app_launcher.dart';
@@ -76,7 +77,19 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   String? _lastClipboardUrl;
   /// رابط من الحافظة معروض في بانر فوق، بدل ما يطلع تحت في سناك بار.
   String? _clipboardOffer;
-  bool _onboardingDone = true;
+  /// شاشة التمويه بتظهر في كل فتح للتطبيق وفي كل رجوع من الخلفية،
+  /// ما عدا أول تشغيل: أول تشغيل بيبدأ بصفحة الترحيب على طول.
+  bool _veilVisible = true;
+
+  /// الإعدادات والسجل اترجعوا من الجهاز؟ لحد ما يرجعوا بنعرض شاشة داكنة
+  /// سادة، عشان مايبانش محتوى التطبيق قبل القفل في أول فتح.
+  bool _ready = false;
+
+  /// التطبيق خرج للخلفية فعلًا؟ عشان القفل مايظهرش على حوار جوه التطبيق.
+  bool _wentToBackground = false;
+
+  /// صفحة الترحيب: أول تشغيل بس، مرة واحدة في العمر، ومن غير تمويه قبلها.
+  bool _welcomePending = false;
   bool _searching = false;
   List<SearchResult> _searchResults = <SearchResult>[];
   String? _engineVersion;
@@ -113,31 +126,41 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// بترجّع السجل والإعدادات من الجهاز قبل أي حاجة تانية، عشان القائمة
   /// ماتبدأش فاضية كل مرة التطبيق يتقفل.
   Future<void> _restore() async {
-    final settings = await _storage.loadSettings();
-    final hadSettings = await _storage.hasSettings();
-    final history = await _storage.loadHistory();
-    final appVersion = await _service.appVersionName();
-    final onboardingDone = await _storage.isOnboardingDone();
-    final engineVersion = await _storage.loadEngineVersion();
-    final engineUpdatedAt = await _storage.loadEngineUpdateDate();
-    final folders = await _service.saveFolders();
-    if (!mounted) return;
-    setState(() {
-      _folder = settings.folder;
-      _defaultQuality = settings.defaultQuality;
-      _wifiOnly = settings.wifiOnly;
-      _clipboardDetection = settings.clipboardDetection;
-      _concurrency = settings.concurrency;
-      _queue.limit = settings.concurrency;
-      _folders = folders;
-      _appVersion = appVersion;
-      _onboardingDone = onboardingDone;
-      _engineVersion = engineVersion;
-      _engineUpdatedAt = engineUpdatedAt;
-      _downloads
-        ..clear()
-        ..addAll(history);
-    });
+    var hadSettings = true;
+    try {
+      final settings = await _storage.loadSettings();
+      hadSettings = await _storage.hasSettings();
+      final history = await _storage.loadHistory();
+      final appVersion = await _service.appVersionName();
+      // الترحيب بيتعرض مرة واحدة بس في العمر.
+      final welcomeDone = await _storage.isWelcomeDone();
+      final engineVersion = await _storage.loadEngineVersion();
+      final engineUpdatedAt = await _storage.loadEngineUpdateDate();
+      final folders = await _service.saveFolders();
+      if (!mounted) return;
+      setState(() {
+        _folder = settings.folder;
+        _defaultQuality = settings.defaultQuality;
+        _wifiOnly = settings.wifiOnly;
+        _clipboardDetection = settings.clipboardDetection;
+        _concurrency = settings.concurrency;
+        _queue.limit = settings.concurrency;
+        _folders = folders;
+        _appVersion = appVersion;
+        _welcomePending = !welcomeDone;
+        _ready = true;
+        _engineVersion = engineVersion;
+        _engineUpdatedAt = engineUpdatedAt;
+        _downloads
+          ..clear()
+          ..addAll(history);
+      });
+    } catch (_) {
+      // فشل قراءة الإعدادات من الجهاز مايقفلش التطبيق على شاشة سودة:
+      // الافتراضيات بتتطبق والتطبيق بيفتح عادي.
+    } finally {
+      if (mounted && !_ready) setState(() => _ready = true);
+    }
     // الطابور بيفضل زي ما هو بعد ما التطبيق يتقفل: اللي كان مستني بيكمّل
     // انتظاره، والمتوقف مؤقتًا بيفضل مستني المستخدم.
     _pumpQueue();
@@ -159,10 +182,24 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// كشف الروابط في الحافظة عند الرجوع للتطبيق. اختياري، ومقفول افتراضيًا.
+  /// الرجوع للتطبيق: قفل التمويه تاني + كشف الروابط (اختياري).
+  ///
+  /// القفل بيرجع لما التطبيق يخرج للخلفية فعلًا (paused)، مش لما يبان حوار
+  /// أو لوحة مفاتيح جوه التطبيق، ومش لما المستخدم يتنقّل بين شاشاته.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _checkClipboard();
+    if (state == AppLifecycleState.paused) {
+      _wentToBackground = true;
+      return;
+    }
+    if (state == AppLifecycleState.resumed) {
+      if (_wentToBackground && _ready && !_veilVisible && !_welcomePending) {
+        // القفل بيرجع، والتاب اللي كان مفتوح بيفضل زي ما هو.
+        setState(() => _veilVisible = true);
+      }
+      _wentToBackground = false;
+      _checkClipboard();
+    }
   }
 
   Future<void> _checkClipboard() async {
@@ -704,6 +741,26 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   void _setUrl(String url) => _lastUrl = url;
 
+  /// نفس السناك بار، بس معاه زرار «جرّب تاني» بيعيد تنزيل التحديث.
+  void _snackRetry(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: const TextStyle(fontSize: 12.5)),
+          backgroundColor: const Color(0xFF1B1C1F),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 10),
+          action: SnackBarAction(
+            label: 'جرّب تاني',
+            textColor: SafiColors.gold,
+            onPressed: _installUpdate,
+          ),
+        ),
+      );
+  }
+
   void _snack(String message) {
     if (!mounted) return;
     // قصير وسريع: الرسالة بتظهر على طول، وبتقعد ١.٨ ثانية، وبتشيل اللي
@@ -807,16 +864,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   }
 
   /// نهاية شاشة أول تشغيل: بنحفظ الاختيارات ونعلّم إنها اتعرضت.
-  Future<void> _finishOnboarding({required String quality, required bool clipboardDetection}) async {
-    setState(() {
-      _defaultQuality = quality;
-      _clipboardDetection = clipboardDetection;
-      _onboardingDone = true;
-    });
-    _persistSettings();
-    await _storage.markOnboardingDone();
-  }
-
   /// فحص التحديث من صفحة الإصدارات. لو الفحص فشل بنقول إنه فشل، مابنقولش
   /// إن التطبيق محدّث.
   Future<void> _checkForUpdate() async {
@@ -841,7 +888,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   Future<void> _installUpdate() async {
     final info = _updateInfo;
     if (info == null || _installingUpdate) return;
-    final started = await _updateDownloader.start(info.downloadUrl);
+    final started = await _updateDownloader.start(
+      info.downloadUrl,
+      expectedBytes: info.sizeBytes,
+    );
     if (!mounted) return;
     if (!started) {
       _snack('مش قادر أبدأ تنزيل التحديث. جرّب من صفحة التحميل.');
@@ -879,7 +929,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         case 'done':
           _snack('التحديث جاهز.');
         default:
-          _snack(state.error ?? 'مش قادر أنزّل التحديث. جرّب من صفحة التحميل.');
+          // رسالة عربية واضحة ومعاها زرار محاولة تانية، بدل نص أندرويد الخام
+          // («الحزمة غير صالحة») اللي مابيقولش أي حاجة للمستخدم.
+          _snackRetry(
+            state.error ?? 'النسخة اللي نزلت مش كاملة. جرّب تنزّلها تاني.',
+          );
       }
     });
   }
@@ -892,18 +946,39 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    // لحد ما الإعدادات ترجع من الجهاز: شاشة داكنة سادة، من غير أي محتوى.
+    if (!_ready) {
+      return const ColoredBox(color: Color(0xFF0B0C0E));
+    }
+    // أول تشغيل: صفحة الترحيب لوحدها، ومن غير شاشة تمويه قبلها.
+    if (_welcomePending) {
+      return WelcomePage(
+        onDone: () {
+          setState(() {
+            _welcomePending = false;
+            _veilVisible = false;
+          });
+          _storage.markWelcomeDone();
+        },
+      );
+    }
+    // بعد كده: شاشة التمويه في كل فتح، والتطبيق نفسه مموّه ورا النص والزرار.
+    if (_veilVisible) {
+      return PrayerVeil(
+        child: _shell(),
+        onDone: () => setState(() => _veilVisible = false),
+      );
+    }
+    return _shell();
+  }
+
+  /// جسم التطبيق. مطلوب لوحده عشان شاشة التمويه تبنيه ورا الـblur.
+  Widget _shell() {
     final activeCount = _downloads.where((item) => item.isActive).length;
     return Scaffold(
         body: SafeArea(
           bottom: false,
-          child: !_onboardingDone
-              ? FirstRunScreen(
-                  folders: _folders,
-                  initialQuality: _defaultQuality,
-                  initialClipboard: _clipboardDetection,
-                  onFinish: _finishOnboarding,
-                )
-              : IndexedStack(
+          child: IndexedStack(
             index: _tab,
             children: [
               HomeScreen(
@@ -993,11 +1068,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
             ],
           ),
         ),
-        bottomNavigationBar: _onboardingDone ? _BottomNav(
+        bottomNavigationBar: _BottomNav(
           index: _tab,
           activeCount: activeCount,
           onChanged: (index) => setState(() => _tab = index),
-        ) : null,
+        ),
       );
   }
 }
@@ -1062,4 +1137,438 @@ class _BottomNav extends StatelessWidget {
       ),
     );
   }
+}
+
+/// شكل شاشة التمويه.
+enum VeilStyle {
+  /// النص فوق في النص الأعلى، والزرار في النص تحت (قريب من الإبهام).
+  topAndBottom,
+
+  /// كارت زجاجي في نص الشاشة، النص والزرار جوّه.
+  glassCard,
+
+  /// أبسط شكل: سطر صغير فوق، وزرار دايرة كبير في النص.
+  minimalCircle,
+}
+
+/// شاشة التمويه: شاشة التطبيق نفسها مموّهة، وفوقها جملة وزرار «صليت».
+///
+/// مفيش زخرفة ولا شاشة تانية: المستخدم شايف تطبيقه بس مموّه ومظلّل، زي قفل.
+/// المحتوى اللي تحت مابيتفاعلش خالص، وزر الرجوع متعطّل.
+class PrayerVeil extends StatelessWidget {
+  const PrayerVeil({
+    super.key,
+    required this.child,
+    required this.onDone,
+    this.style = VeilStyle.glassCard,
+    this.text = 'صلّي على النبي ﷺ',
+  });
+
+  final Widget child;
+  final VoidCallback onDone;
+  final VeilStyle style;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      child: Material(
+        color: Colors.transparent,
+        child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // التطبيق الحقيقي تحت القفل: بيتبني وبيبان، بس مش بيتفاعل.
+          IgnorePointer(child: child),
+          BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 11, sigmaY: 11),
+            child: Container(color: const Color(0x54000000)),
+          ),
+          switch (style) {
+            VeilStyle.topAndBottom => _TopBottomVeil(text: text, onDone: onDone),
+            VeilStyle.glassCard => _GlassCardVeil(text: text, onDone: onDone),
+            VeilStyle.minimalCircle => _MinimalVeil(text: text, onDone: onDone),
+          },
+        ],
+        ),
+      ),
+    );
+  }
+}
+
+/// النص فوق في النص الأعلى، والزرار في النص تحت.
+class _TopBottomVeil extends StatelessWidget {
+  const _TopBottomVeil({required this.text, required this.onDone});
+
+  final String text;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(28, 90, 28, 80),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            _VeilText(text: text, size: 30),
+            _PrayerButton(label: 'صليت', onTap: onDone),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// كارت زجاجي في نص الشاشة، النص والزرار جوّه.
+class _GlassCardVeil extends StatelessWidget {
+  const _GlassCardVeil({required this.text, required this.onDone});
+
+  final String text;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 26),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(26),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(24, 34, 24, 28),
+                decoration: BoxDecoration(
+                  color: const Color(0x2EFFFFFF),
+                  borderRadius: BorderRadius.circular(26),
+                  border: Border.all(color: const Color(0x33FFFFFF)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _VeilText(text: text, size: 27),
+                    const SizedBox(height: 30),
+                    _PrayerButton(label: 'صليت', onTap: onDone),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// أبسط شكل: سطر صغير فوق، وزرار دايرة كبير في النص.
+class _MinimalVeil extends StatelessWidget {
+  const _MinimalVeil({required this.text, required this.onDone});
+
+  final String text;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Stack(
+        children: [
+          Align(
+            alignment: Alignment.topCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 34),
+              child: _VeilText(text: text, size: 18, weight: FontWeight.w600),
+            ),
+          ),
+          Center(
+            child: GestureDetector(
+              onTap: onDone,
+              child: Container(
+                width: 156,
+                height: 156,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFFF3CE7A), Color(0xFFCFA23C)],
+                  ),
+                  border: Border.all(color: const Color(0x66FFF3D0)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFFD2A94A).withValues(alpha: 0.26),
+                      blurRadius: 34,
+                      spreadRadius: 2,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: const Text(
+                  'صليت',
+                  style: TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.6,
+                    color: Color(0xFF1A1206),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// نص التمويه: تدرّج ذهبي هادي ووزن متوسط.
+class _VeilText extends StatelessWidget {
+  const _VeilText({required this.text, required this.size, this.weight = FontWeight.w700});
+
+  final String text;
+  final double size;
+  final FontWeight weight;
+
+  @override
+  Widget build(BuildContext context) {
+    return ShaderMask(
+      blendMode: BlendMode.srcIn,
+      shaderCallback: (bounds) => const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFFF6DFA6), Color(0xFFD2A94A)],
+      ).createShader(bounds),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          // العائلة بتتحدد بالنص: شاشة التمويه مالهاش Material فوقها، فلو
+          // اعتمدنا على الافتراضي ممكن الحروف تطلع مربعات.
+          fontFamily: 'Noto Sans Arabic',
+          fontSize: size,
+          height: 1.6,
+          fontWeight: weight,
+          letterSpacing: 0.3,
+          color: Colors.white,
+        ),
+      ),
+    );
+  }
+}
+
+/// زرار ذهبي: تدرّج، حدود ناعمة، وظل خفيف.
+class _PrayerButton extends StatelessWidget {
+  const _PrayerButton({required this.onTap, this.label = 'صليت'});
+
+  final VoidCallback onTap;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(99),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFFD2A94A).withValues(alpha: 0.22),
+            blurRadius: 28,
+            spreadRadius: 1,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(99),
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFFF3CE7A), Color(0xFFCFA23C)],
+            ),
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(color: const Color(0x66FFF3D0)),
+          ),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(99),
+            child: Container(
+              width: 230,
+              height: 58,
+              alignment: Alignment.center,
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.6,
+                  color: Color(0xFF1A1206),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// صفحة الترحيب: مرة واحدة في العمر، بعد «صليت» في أول تشغيل.
+///
+/// كلام بسيط من غير أي مصطلح تقني: التطبيق بيعمل إيه، وزرار واحد.
+class WelcomePage extends StatelessWidget {
+  const WelcomePage({super.key, required this.onDone});
+
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    return _OrnamentedBackdrop(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 30),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const _VeilText(text: 'أهلًا بيك في صافي', size: 26),
+            const SizedBox(height: 22),
+            Text(
+              'حاجة واحدة بس: بتلصق الرابط، وصافي بينزّلها على جهازك.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'Noto Sans Arabic',
+                fontSize: 14,
+                height: 1.9,
+                fontWeight: FontWeight.w400,
+                color: Colors.white.withValues(alpha: 0.82),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'وتقدر تختار الجودة اللي تعجبك قبل ما تبدأ.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'Noto Sans Arabic',
+                fontSize: 14,
+                height: 1.9,
+                fontWeight: FontWeight.w400,
+                color: Colors.white.withValues(alpha: 0.62),
+              ),
+            ),
+            const SizedBox(height: 34),
+            _PrayerButton(label: 'يلا نبدأ', onTap: onDone),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// خلفية صفحة الترحيب: تدرّج داكن، نقش هندسي خفيف، وإطار ذهبي رفيع.
+class _OrnamentedBackdrop extends StatelessWidget {
+  const _OrnamentedBackdrop({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFF0B0C0E),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment(0, -0.25),
+                radius: 1.15,
+                colors: [Color(0xFF1C1810), Color(0xFF0B0C0E)],
+              ),
+            ),
+          ),
+          CustomPaint(painter: const _PatternPainter()),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                radius: 0.95,
+                colors: [Color(0x000B0C0E), Color(0x000B0C0E), Color(0xB30B0C0E)],
+                stops: [0, 0.55, 1],
+              ),
+            ),
+          ),
+          SafeArea(child: Center(child: child)),
+        ],
+      ),
+    );
+  }
+}
+
+/// نقش هندسي إسلامي خفيف: نجمة ثمانية في شبكة، بخطوط ذهبية باهتة.
+class _PatternPainter extends CustomPainter {
+  const _PatternPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = Paint()
+      ..color = SafiColors.gold.withValues(alpha: 0.13)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1;
+    final faint = Paint()
+      ..color = SafiColors.gold.withValues(alpha: 0.07)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    const tile = 92.0;
+    final outer = tile * 0.40;
+    final inner = tile * 0.22;
+    for (double y = -tile; y < size.height + tile; y += tile) {
+      for (double x = -tile; x < size.width + tile; x += tile) {
+        final center = Offset(x + tile / 2, y + tile / 2);
+        for (final rotation in const [0.0, math.pi / 4]) {
+          final path = Path();
+          for (var i = 0; i < 4; i++) {
+            final angle = rotation + i * math.pi / 2;
+            final point = Offset(
+              center.dx + outer * math.cos(angle),
+              center.dy + outer * math.sin(angle),
+            );
+            if (i == 0) {
+              path.moveTo(point.dx, point.dy);
+            } else {
+              path.lineTo(point.dx, point.dy);
+            }
+          }
+          path.close();
+          canvas.drawPath(path, stroke);
+        }
+        final octagon = Path();
+        for (var i = 0; i < 8; i++) {
+          final angle = i * math.pi / 4 + math.pi / 8;
+          final point = Offset(
+            center.dx + inner * math.cos(angle),
+            center.dy + inner * math.sin(angle),
+          );
+          if (i == 0) {
+            octagon.moveTo(point.dx, point.dy);
+          } else {
+            octagon.lineTo(point.dx, point.dy);
+          }
+        }
+        octagon.close();
+        canvas.drawPath(octagon, faint);
+      }
+    }
+    final frame = Paint()
+      ..color = SafiColors.gold.withValues(alpha: 0.18)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    const inset = 14.0;
+    canvas.drawRect(
+      Rect.fromLTWH(inset, inset, size.width - inset * 2, size.height - inset * 2),
+      frame,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _PatternPainter oldDelegate) => false;
 }

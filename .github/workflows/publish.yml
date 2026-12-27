@@ -279,6 +279,10 @@ jobs:
             exit 1
           fi
           cp "$apk" out/app-release.apk
+          # ملف checksum جنب الـAPK: أي حد بينزّل بإيده يقدر يتأكد إن الملف
+          # نزل كامل قبل ما يثبّته.
+          ( cd out && sha256sum app-release.apk > app-release.apk.sha256 )
+          cat out/app-release.apk.sha256
           while IFS= read -r f; do
             case "$f" in
               *Portable*) cp "$f" out/Safi-Portable.exe ;;
@@ -301,7 +305,12 @@ jobs:
             | ويندوز (تثبيت) | Safi-Setup.exe |
             | ويندوز (بدون تثبيت) | Safi-Portable.exe |
             | أندرويد | app-release.apk |
+            | بصمة الأندرويد (SHA-256) | app-release.apk.sha256 |
 
             versionCode: ${{ github.event.workflow_run.run_number }}
 
             اللينكات دي بتتحدّث لوحدها مع كل تعديل في الريبو.
+
+            للتأكد إن الـAPK نزل كامل: نزّل `app-release.apk.sha256` جنبه، وشغّل
+            `sha256sum -c app-release.apk.sha256` (أو `Get-FileHash` على ويندوز)
+            وقارن بالبصمة اللي في الملف. لو مش متطابقة يبقى الملف ناقص، نزّله تاني.

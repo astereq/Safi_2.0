@@ -27,71 +27,51 @@ object DownloadCancelBridge {
 /// مفيش أي شغل تنزيل هنا: التنزيل نفسه شغّال في YtdlpPlugin. الخدمة بس بتحمل
 /// إشعار التقدّم وبتفضل العملية عايشة.
 ///
-/// كل تنزيل ليه إشعاره: مع أكتر من تنزيل شغّال في نفس الوقت (الطابور بيسمح
-/// لحد ٥)، إشعار واحد كان بيخلّي تقدّم عملية يغطّي على التانية، وزرار «إلغاء»
-/// كان بياخد رقم آخر عملية كتبت تقدّمها مش العملية اللي المستخدم شايفها.
+/// **إشعار واحد مجمّع**: قبل كده كان كل تنزيل بياخد إشعاره، فلو فيه ٥ في
+/// الطابور كانت درج الإشعارات بيتملي، وكان صعب تعرف إجمالي اللي بيحصل. دلوقتي
+/// فيه إشعار واحد بيقول كام تنزيل شغّال وإجمالي النسبة، وزرار واحد «إلغاء
+/// الكل» بيلغي كل اللي شغّال. تفاصيل كل تنزيل مكانها التطبيق نفسه.
 class DownloadService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "safi_downloads"
-
-        /// أساس أرقام الإشعارات؛ كل عملية بتاخد رقم فوقه.
-        private const val NOTIFICATION_ID_BASE = 4711
-
-        /// أقصى عدد أرقام بنوزّعها. الطابور بيسمح بـ٥ في نفس الوقت، فالرقم
-        /// ده واسع وبيتلفّ على نفسه.
-        private const val SLOT_COUNT = 24
+        private const val NOTIFICATION_ID = 4711
 
         private const val ACTION_START = "safi.download.START"
         private const val ACTION_UPDATE = "safi.download.UPDATE"
-        private const val ACTION_CANCEL = "safi.download.CANCEL"
+        private const val ACTION_CANCEL_ALL = "safi.download.CANCEL_ALL"
         private const val ACTION_STOP = "safi.download.STOP"
 
         private const val EXTRA_PERCENT = "percent"
         private const val EXTRA_ETA = "eta"
         private const val EXTRA_JOB = "jobId"
 
-        /// أرقام الإشعارات الموزّعة على العمليات الشغّالة.
-        private val slots = java.util.Collections.synchronizedMap(mutableMapOf<String, Int>())
-        private var nextSlot = 0
+        /// تقدّم كل عملية شغّالة، مفتاحها رقم العملية.
+        private class JobProgress(val percent: Int, val etaSeconds: Long)
 
-        @Synchronized
-        private fun slotFor(jobId: String): Int {
-            slots[jobId]?.let { return it }
-            nextSlot = (nextSlot % SLOT_COUNT) + 1
-            val id = NOTIFICATION_ID_BASE + nextSlot
-            slots[jobId] = id
-            return id
-        }
-
-        @Synchronized
-        private fun slotOf(jobId: String?): Int? = if (jobId == null) null else slots[jobId]
-
-        @Synchronized
-        private fun releaseSlot(jobId: String?): Int? = if (jobId == null) null else slots.remove(jobId)
-
-        private fun hasJobs(): Boolean = slots.isNotEmpty()
+        private val jobs = java.util.Collections.synchronizedMap(mutableMapOf<String, JobProgress>())
 
         fun start(context: Context, jobId: String) {
+            jobs[jobId] = JobProgress(0, 0)
             send(context, ACTION_START, jobId, 0, 0)
         }
 
         fun update(context: Context, jobId: String, percent: Int, etaSeconds: Long) {
+            // التحديث بيتجاهل عملية خلصت أو مش معروفة، عشان إشعار مجمّع مايعرضش
+            // رقم قديم من عملية اتشالت.
+            if (!jobs.containsKey(jobId)) return
+            jobs[jobId] = JobProgress(percent, etaSeconds)
             send(context, ACTION_UPDATE, jobId, percent, etaSeconds)
         }
 
-        /// إشعار عملية خلصت. من غير كده الإشعار بيفضل شايف تقدّم قديم لما
-        /// يكون فيه تنزيل تاني شغّال.
+        /// عملية خلصت: بتتشال من الحساب، ولو مفيش حاجة باقية الإشعار بيتقفل.
         fun forget(context: Context, jobId: String) {
-            val id = releaseSlot(jobId) ?: return
-            try {
-                context.getSystemService(NotificationManager::class.java)?.cancel(id)
-            } catch (t: Throwable) {
-                // الإشعار مش أساسي.
-            }
+            jobs.remove(jobId)
+            send(context, ACTION_UPDATE, jobId, 0, 0)
         }
 
         fun stop(context: Context) {
+            jobs.clear()
             send(context, ACTION_STOP, "", 0, 0)
         }
 
@@ -128,7 +108,7 @@ class DownloadService : Service() {
                 "التنزيلات",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "تقدّم التنزيل في صافي"
+                description = "تقدّم التنزيل في Safi"
                 setShowBadge(false)
             }
             val manager = getSystemService(NotificationManager::class.java)
@@ -138,47 +118,32 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> {
-                val jobId = intent.getStringExtra(EXTRA_JOB)
-                if (jobId.isNullOrBlank()) {
+            ACTION_START, ACTION_UPDATE -> {
+                // لو مفيش أي عملية معروفة، مفيش إشعار يتعرض. ومهم إننا منعملش
+                // حاجة من غير startForeground بعد startForegroundService، لأن
+                // النظام بيرمي استثناء ساعتها.
+                if (jobs.isEmpty()) {
                     finish()
-                } else {
-                    foreground(slotFor(jobId), build(0, 0, jobId, slotFor(jobId)))
+                    return START_NOT_STICKY
                 }
+                foreground(build())
             }
-            ACTION_UPDATE -> {
-                val jobId = intent.getStringExtra(EXTRA_JOB)
-                val slot = slotOf(jobId)
-                // عملية خلصت قبل كده أو مش معروفة: مفيش إشعار يتحدّث. ومهم إننا
-                // منعملش حاجة من غير startForeground، لأن النظام بيعتبر إن
-                // الخدمة اتشغّلت كأمامية ومابدأتش، وده بيرمي استثناء.
-                if (jobId == null || slot == null) return START_NOT_STICKY
-                val percent = intent.getIntExtra(EXTRA_PERCENT, 0)
-                val eta = intent.getLongExtra(EXTRA_ETA, 0)
-                foreground(slot, build(percent, eta, jobId, slot))
-            }
-            ACTION_CANCEL -> {
-                val jobId = intent.getStringExtra(EXTRA_JOB)
-                if (!jobId.isNullOrBlank()) {
-                    // بنمر على الـplugin الأول عشان العنصر يتعلّم «ملغي» في
-                    // الواجهة، والخدمة الأمامية تقفل صح. لو مش مسجّل، بنفصل
-                    // العملية على طول.
-                    val hook = DownloadCancelBridge.handler
+            ACTION_CANCEL_ALL -> {
+                val ids = jobs.keys.toList()
+                val hook = DownloadCancelBridge.handler
+                for (id in ids) {
                     if (hook != null) {
-                        hook.invoke(jobId)
+                        hook.invoke(id)
                     } else {
                         try {
-                            YoutubeDL.getInstance().destroyProcessById(jobId)
+                            YoutubeDL.getInstance().destroyProcessById(id)
                         } catch (t: Throwable) {
-                            // مفيش عملية شغالة أصلًا.
+                            // العملية خلصت أصلًا.
                         }
                     }
-                    // إشعار العملية دي بس هو اللي بيتشال: الباقي شغّال.
-                    cancelNotification(releaseSlot(jobId))
                 }
-                // مابنقفلش الخدمة هنا: الـplugin بيقفلها لما آخر عملية تخلص،
-                // وإلا التنزيلات التانية بتفقد الخدمة الأمامية وبتتقفل معاها.
-                if (!hasJobs()) finish()
+                jobs.clear()
+                finish()
             }
             ACTION_STOP -> finish()
         }
@@ -189,21 +154,12 @@ class DownloadService : Service() {
 
     /// الخدمة الأمامية بنفس الإشعار. النظام بيتطلب startForeground بعد كل
     /// startForegroundService، حتى لو الخدمة كانت شغّالة قبل كده.
-    private fun foreground(id: Int, notification: Notification) {
+    private fun foreground(notification: Notification) {
         try {
-            startForeground(id, notification)
+            startForeground(NOTIFICATION_ID, notification)
         } catch (t: Throwable) {
             // لو النظام رفض الخدمة الأمامية، بنقفلها بهدوء والتنزيل بيكمّل.
             finish()
-        }
-    }
-
-    private fun cancelNotification(id: Int?) {
-        if (id == null) return
-        try {
-            getSystemService(NotificationManager::class.java)?.cancel(id)
-        } catch (t: Throwable) {
-            // الإشعار مش أساسي.
         }
     }
 
@@ -217,21 +173,6 @@ class DownloadService : Service() {
             }
         } catch (t: Throwable) {
             // تجاهل
-        }
-        val manager = try {
-            getSystemService(NotificationManager::class.java)
-        } catch (t: Throwable) {
-            null
-        }
-        synchronized(slots) {
-            for (id in slots.values) {
-                try {
-                    manager?.cancel(id)
-                } catch (t: Throwable) {
-                    // تجاهل
-                }
-            }
-            slots.clear()
         }
         stopSelf()
     }
@@ -249,7 +190,13 @@ class DownloadService : Service() {
         return if (rest == 0L) "باقي $minutes د" else "باقي $minutes د $rest ث"
     }
 
-    private fun build(percent: Int, etaSeconds: Long, jobId: String?, slot: Int): Notification {
+    /// إشعار واحد بيجمع كل العمليات: العدد، ومتوسط النسبة، وأبعد وقت متبقّي.
+    private fun build(): Notification {
+        val snapshot = synchronized(jobs) { jobs.values.toList() }
+        val count = snapshot.size
+        val percent = if (count == 0) 0 else snapshot.sumOf { it.percent } / count
+        val eta = snapshot.maxOfOrNull { it.etaSeconds } ?: 0L
+
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -264,34 +211,34 @@ class DownloadService : Service() {
             Notification.Builder(this)
         }
 
-        val clamped = percent.coerceIn(0, 100)
+        val title = if (count > 1) "Safi — $count تنزيل شغّال" else "Safi — بيتنزّل"
+        val text = if (count > 1) "$percent% · ${etaText(eta)}" else "$percent% · ${etaText(eta)}"
+
         builder
-            .setContentTitle("صافي — بيتنزّل")
-            .setContentText("$clamped% · ${etaText(etaSeconds)}")
-            .setSubText(etaText(etaSeconds))
+            .setContentTitle(title)
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-            // شريط تقدّم محدد (مش وهمي): النسبة والوقت المتبقي بيتحدّثوا مع
-            // كل حدث من المحرك.
-            .setProgress(100, clamped, false)
+            // شريط تقدّم واحد بيمثّل متوسط اللي شغّال. النسبة لكل ملف لوحده
+            // موجودة في التطبيق.
+            .setProgress(100, percent.coerceIn(0, 100), false)
 
-        if (!jobId.isNullOrBlank()) {
-            // رقم الطلب = رقم الإشعار: كل عملية ليها PendingIntent لوحدها،
-            // فزرار «إلغاء» بيوصل لصاحب الإشعار مش لآخر عملية كتبت تقدّمها.
-            val cancel = PendingIntent.getService(
-                this,
-                slot,
-                Intent(this, DownloadService::class.java).apply {
-                    action = ACTION_CANCEL
-                    putExtra(EXTRA_JOB, jobId)
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            @Suppress("DEPRECATION")
-            builder.addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "إلغاء", cancel).build())
-        }
+        val cancelAll = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, DownloadService::class.java).apply { action = ACTION_CANCEL_ALL },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        @Suppress("DEPRECATION")
+        builder.addAction(
+            Notification.Action.Builder(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                if (count > 1) "إلغاء الكل" else "إلغاء",
+                cancelAll,
+            ).build()
+        )
 
         return builder.build()
     }

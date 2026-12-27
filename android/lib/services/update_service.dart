@@ -148,9 +148,15 @@ class ApkUpdateState {
 class ApkUpdateDownloader {
   static const MethodChannel _channel = MethodChannel('safi/update');
 
-  Future<bool> start(String url) async {
+  /// [expectedBytes] هو حجم الـasset من صفحة الإصدارات، والخدمة بتستخدمه
+  /// تتأكد إن الملف نزل كامل قبل ما تعرض التثبيت.
+  Future<bool> start(String url, {int expectedBytes = 0}) async {
     try {
-      return await _channel.invokeMethod<bool>('start', {'url': url}) ?? false;
+      return await _channel.invokeMethod<bool>('start', {
+        'url': url,
+        'size': expectedBytes,
+      }) ??
+          false;
     } on PlatformException {
       return false;
     } on MissingPluginException {
