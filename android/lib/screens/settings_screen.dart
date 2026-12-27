@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../build_flags.dart';
 import '../format_utils.dart';
-import '../services/download_options.dart';
 import '../services/update_service.dart';
 import '../services/ytdlp_service.dart';
 import 'privacy_screen.dart';

@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:safi_app/build_flags.dart';
 import 'package:safi_app/screens/settings_screen.dart';
-import 'package:safi_app/services/download_options.dart';
 import 'package:safi_app/services/error_mapper.dart';
 import 'package:safi_app/services/update_service.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
