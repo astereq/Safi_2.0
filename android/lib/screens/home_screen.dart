@@ -36,6 +36,7 @@ class HomeScreen extends StatelessWidget {
     required this.searching,
     required this.searchResults,
     required this.onPickResult,
+    required this.onOpenYoutube,
   });
 
   /// رابط لاقاه التطبيق في الحافظة، ومعروض في بانر فوق عشان يبان من غير سكرول.
@@ -60,6 +61,9 @@ class HomeScreen extends StatelessWidget {
   final bool searching;
   final List<SearchResult> searchResults;
   final ValueChanged<SearchResult> onPickResult;
+
+  /// بيفتح تاب يوتيوب: سرد قناة أو قائمة تشغيل، اختيار فيديوهات، وتنزيلهم.
+  final VoidCallback onOpenYoutube;
 
   /// فيه تحديث فعلي للتطبيق؟ الكارت بيظهر بس لما تكون القيمة دي true.
   final bool updateAvailable;
@@ -109,6 +113,7 @@ class HomeScreen extends StatelessWidget {
               onChanged: onUrlChanged,
               busy: probing,
             ),
+            _YoutubeCard(onOpen: onOpenYoutube),
             if (isDemo || kIsWeb) const _DemoBanner(),
             if (error != null) _ErrorBox(message: error!),
             if (searching)
@@ -162,6 +167,64 @@ class HomeScreen extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// كارت يوتيوب: الطريق لتاب يوتيوب من غير ما نزوّد خانة رابعة في الشريط.
+///
+/// بيفتح شاشة بتسرد قناة أو قائمة تشغيل، تختار منها اللي انت عايزه، وتنزّلهم
+/// مع بعض في الطابور.
+class _YoutubeCard extends StatelessWidget {
+  const _YoutubeCard({required this.onOpen});
+
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+      child: InkWell(
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+          decoration: BoxDecoration(
+            color: SafiColors.gold.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: SafiColors.gold.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: SafiColors.goldDim,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: const Icon(Icons.smart_display_rounded, size: 18, color: SafiColors.gold),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('نزّل من يوتيوب مباشرة',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 3),
+                    Text('قناة أو قائمة تشغيل — اختار اللي انت عايزه',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: SafiText.meta.copyWith(fontSize: 9.5)),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_left_rounded, size: 18, color: SafiColors.gold),
+            ],
+          ),
         ),
       ),
     );

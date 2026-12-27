@@ -10,13 +10,16 @@ import 'models/models.dart';
 import 'screens/downloads_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/youtube_screen.dart';
 import 'services/app_launcher.dart';
 import 'services/queue_manager.dart';
 import 'services/share_service.dart';
 import 'services/storage_service.dart';
+import 'services/update_route.dart';
 import 'services/update_service.dart';
 import 'services/url_validator.dart';
 import 'services/ytdlp_service.dart';
+import 'services/youtube_links.dart';
 import 'theme/app_theme.dart';
 import 'widgets/format_sheet.dart';
 import 'widgets/playlist_sheet.dart';
@@ -55,6 +58,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   final YtdlpService _service = YtdlpService();
   final StorageService _storage = StorageService();
   final ShareService _share = ShareService();
+
+  /// فتح التطبيق من إشعار التحديث: المسار بيوصل من أندرويد، والترجمة هنا.
+  final UpdateRouteChannel _updateRoute = UpdateRouteChannel();
+  final UpdateNotifier _updateNotifier = UpdateNotifier();
+  /// بنطلب صلاحية الإشعارات مرة واحدة في الجلسة، وأول ما يظهر تحديث فعلي.
+  bool _askedForNotifications = false;
   StreamSubscription<Map<String, dynamic>>? _progressSub;
   Timer? _demoTimer;
 
@@ -88,6 +97,15 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// صفحة الترحيب: أول تشغيل بس، مرة واحدة في العمر، ومن غير تمويه قبلها.
   bool _welcomePending = false;
 
+  /// صفوف التنزيل اللي طلعت من تاب يوتيوب، بتتعرض في شاشة «بيتنزّلوا الآن».
+  final List<DownloadItem> _youtubeBatch = <DownloadItem>[];
+
+  /// بيتحرّك مع كل حدث تقدّم، فشاشة الدفعة اللي فوق بتفضل حيّة وهي مفتوحة.
+  final ValueNotifier<int> _downloadTick = ValueNotifier<int>(0);
+
+  /// آخر قنوات وقوايم تشغيل اتفتحت من تاب يوتيوب.
+  List<RecentChannel> _recentChannels = <RecentChannel>[];
+
   /// رقم بيزيد مع كل دوسة على كارت التحديث، عشان شاشة الإعدادات تعرف
   /// تنزل لصف التحديث كل مرة (مش أول مرة بس).
   int _updateFocusToken = 0;
@@ -117,6 +135,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     _share.initialText().then((text) {
       if (text != null && text.isNotEmpty) _handleShared(text);
     });
+    // إشعار «فيه إصدار جديد» بيفتح التطبيق على صف التحديث: بارد أو شغّال.
+    _updateRoute.listen(_handleRoute);
+    _updateRoute.initialRoute().then((route) {
+      if (route != null) _handleRoute(route);
+    });
+    // الفحص الدوري في الخلفية (JobScheduler) بيتجدول عند كل فتح للتطبيق.
+    _updateNotifier.scheduleBackgroundCheck();
     // فحص المحرك مرة واحدة عند البدء: نتيجته بتظهر في الإعدادات، وفشله
     // ما بيكسرش التطبيق.
     _service.engineCheck().then((status) {
@@ -134,6 +159,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// بترجّع السجل والإعدادات من الجهاز قبل أي حاجة تانية، عشان القائمة
   /// ماتبدأش فاضية كل مرة التطبيق يتقفل.
   Future<void> _restore() async {
+    _storage.loadRecentChannels().then((channels) {
+      if (mounted && channels.isNotEmpty) setState(() => _recentChannels = channels);
+    });
     var hadSettings = true;
     try {
       final settings = await _storage.loadSettings();
@@ -187,6 +215,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     _progressSub?.cancel();
     _demoTimer?.cancel();
     _updatePoll?.cancel();
+    _downloadTick.dispose();
     super.dispose();
   }
 
@@ -368,6 +397,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         item.etaSeconds = null;
       }
     });
+    _downloadTick.value++;
     if (item.phase != DownloadPhase.running) {
       _persistHistory();
       // خلص أو فشل: الطابور بيدخل اللي بعده.
@@ -427,15 +457,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// إضافة عناصر القائمة للطابور بجودة واحدة. كل عنصر بياخد مجلد تنزيل
   /// مؤقت لوحده، فالتنضيف بعد كل عنصر بيحصل لوحده.
-  void _enqueuePlaylist(
+  List<DownloadItem> _enqueuePlaylist(
     List<PlaylistItem> items,
     FormatOption option,
-    List<DownloadOption> extras,
-  ) {
+    List<DownloadOption> extras, {
+    bool switchTab = true,
+  }) {
     final label = option.kind == FormatKind.audio ? '${option.label} · صوت' : '${option.label} · MP4';
+    final created = <DownloadItem>[];
     setState(() {
       for (final item in items) {
-        _downloads.add(DownloadItem(
+        final row = DownloadItem(
           id: 'pending-${DateTime.now().microsecondsSinceEpoch}-${_downloads.length}',
           title: item.title,
           label: label,
@@ -449,13 +481,85 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           isAudio: option.kind == FormatKind.audio,
           expectedBytes: option.sizeBytes,
           extras: extras,
-        ));
+        );
+        _downloads.add(row);
+        created.add(row);
       }
-      _tab = 1;
+      if (switchTab) _tab = 1;
     });
     _persistHistory();
     _pumpQueue();
     _snack('اتضاف ${items.length} للطابور.');
+    return created;
+  }
+
+  /// تاب يوتيوب: بيفتح شاشة السرد والاختيار فوق التطبيق.
+  void _openYoutube() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (routeContext) => YoutubeScreen(
+          fetchPlaylist: (url, limit) => _service.playlist(url, limit: limit),
+          searchVideos: (query, limit) => _service.search(query, limit: limit),
+          onDownload: _startYoutubeBatch,
+          batch: _youtubeBatch,
+          tick: _downloadTick,
+          recent: _recentChannels,
+          onRemember: _rememberChannel,
+          onOpenQueue: () {
+            Navigator.of(routeContext).maybePop();
+            setState(() => _tab = 1);
+          },
+        ),
+      ),
+    );
+  }
+
+  /// القناة اللي اتفتحت بتتحفظ عشان تظهر في «قنوات اتفتحت قريبًا».
+  void _rememberChannel(RecentChannel channel) {
+    final next = <RecentChannel>[
+      channel,
+      ..._recentChannels.where((item) => item.url != channel.url),
+    ].take(StorageService.maxRecentChannels).toList();
+    setState(() => _recentChannels = next);
+    _storage.saveRecentChannels(next);
+  }
+
+  /// الدفعة الجاية من تاب يوتيوب: جودة واحدة لكل الفيديوهات المختارة،
+  /// بنفحص أول واحد عشان الشيت يعرض الجودات الحقيقية.
+  Future<List<DownloadItem>> _startYoutubeBatch(List<PlaylistItem> items) async {
+    if (items.isEmpty) return const <DownloadItem>[];
+    setState(() {
+      _probing = true;
+      _error = null;
+    });
+    try {
+      final media = await _service.probe(items.first.url);
+      if (!mounted) return const <DownloadItem>[];
+      setState(() {
+        _media = media;
+        _probing = false;
+      });
+      var created = const <DownloadItem>[];
+      await showFormatSheet(
+        context: context,
+        media: media,
+        folder: _folder,
+        folders: _folders,
+        onStart: (option, extras) {
+          created = _enqueuePlaylist(items, option, extras, switchTab: false);
+          _youtubeBatch
+            ..clear()
+            ..addAll(created);
+        },
+      );
+      return created;
+    } on YtdlpUnavailable catch (error) {
+      if (!mounted) return const <DownloadItem>[];
+      _snack(botChallengeMessage(error.message) ?? error.message);
+      return const <DownloadItem>[];
+    } finally {
+      if (mounted && _probing) setState(() => _probing = false);
+    }
   }
 
   /// نص جاي من «مشاركة»: بنطلّع أول رابط منه، وبعد الفحص بنفتح شيت الجودة
@@ -877,6 +981,29 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _updateInfo = result.info;
       _updateError = result.error;
     });
+    // فيه تحديث فعلي؟ هنا بس بنطلب صلاحية الإشعارات: الطلب بقى له معنى.
+    if (result.status == UpdateCheckStatus.available) _askForNotifications();
+  }
+
+  /// صلاحية الإشعارات (أندرويد ١٣+): مرة واحدة في الجلسة، وبعد ما يظهر تحديث.
+  ///
+  /// لو رفضها المستخدم، مفيش إشعار — والكارت الذهبي في الرئيسية بيفضل يعمل
+  /// نفس الشغل.
+  Future<void> _askForNotifications() async {
+    if (_askedForNotifications) return;
+    _askedForNotifications = true;
+    if (await _updateNotifier.canNotify()) return;
+    await _updateNotifier.requestPermission();
+  }
+
+  /// بيترجم مسار جاي من إشعار التحديث لتاب، وبيزوّد اللمحة على صف التحديث.
+  void _handleRoute(String route) {
+    final tab = UpdateRoute.tabFor(route);
+    if (tab == null || !mounted) return;
+    setState(() {
+      _tab = tab;
+      if (UpdateRoute.focusesUpdate(route)) _updateFocusToken++;
+    });
   }
 
   /// تنزيل نسخة التحديث وتثبيتها.
@@ -921,7 +1048,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       });
       switch (state.phase) {
         case 'installing':
-          _snack('التثبيت بدأ، اتبع الشاشة.');
+          _snack('التثبيت شغّال. لو ظهرت شاشة من أندرويد دوس «تثبيت».');
         case 'permission':
           // النظام بيفتح شاشة السماح بنفسه، والتثبيت بيكمّل أول ما نرجع.
           _snack('اسمح لـ Safi بتثبيت التطبيقات، والتثبيت هيكمّل لوحده أول ما ترجع.');
@@ -1019,6 +1146,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 searching: _searching,
                 searchResults: _searchResults,
                 onPickResult: _pickResult,
+                onOpenYoutube: _openYoutube,
               ),
               DownloadsScreen(
                 folders: _folders,

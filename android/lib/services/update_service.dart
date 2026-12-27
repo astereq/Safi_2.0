@@ -191,3 +191,38 @@ class ApkUpdateDownloader {
     }
   }
 }
+
+/// إشعارات التحديث والفحص الدوري في الخلفية.
+///
+/// كلها على نفس قناة `safi/update`: الصلاحية، وجدولة الفحص، وتثبيت نسخة
+/// نزلت بالفعل. القناة واحدة لأن الحاجات دي بتخص مسار التحديث وبس.
+class UpdateNotifier {
+  static const MethodChannel _channel = MethodChannel('safi/update');
+
+  /// هل المستخدم سامح بالإشعارات دلوقتي؟
+  Future<bool> canNotify() async {
+    try {
+      return await _channel.invokeMethod<bool>('canNotify') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// بيطلب صلاحية الإشعارات (أندرويد ١٣+). على الأقدم بيرجّع true على طول.
+  Future<bool> requestPermission() async {
+    try {
+      return await _channel.invokeMethod<bool>('notifications') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// جدولة الفحص الدوري في الخلفية (JobScheduler كل ٦ ساعات).
+  Future<void> scheduleBackgroundCheck() async {
+    try {
+      await _channel.invokeMethod<bool>('scheduleCheck');
+    } catch (_) {
+      // مش أندرويد، أو الجدولة مش متاحة: الفحص في الواجهة بيفضل شغّال.
+    }
+  }
+}

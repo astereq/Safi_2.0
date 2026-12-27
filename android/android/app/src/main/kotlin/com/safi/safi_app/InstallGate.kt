@@ -84,24 +84,39 @@ object InstallGate {
     fun hasPending(): Boolean = pendingPath != null
 
     /// بيفتح شاشة تثبيت النظام للملف المحفوظ.
-    private fun launch(context: Context, path: String): Boolean {
+    fun launch(context: Context, path: String): Boolean {
+        val intent = intent(context, path) ?: return false
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Intent شاشة التثبيت نفسها، من غير ما تفتح.
+     *
+     * محتاجينها برّه هنا عشان إشعار «التحديث جاهز» يقدر يشيل زرار «تثبيت»
+     * بيفتح الشاشة على طول: الدوسة على إشعار هي الطريق المسموح لفتح نشاط
+     * من الخلفية من أندرويد ١٠.
+     */
+    fun intent(context: Context, path: String): Intent? {
         return try {
             val file = File(path)
-            if (!file.exists() || file.length() < 1_000_000L) return false
+            if (!file.exists() || file.length() < 1_000_000L) return null
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
                 file,
             )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
+            Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
-            true
         } catch (t: Throwable) {
-            false
+            null
         }
     }
 }

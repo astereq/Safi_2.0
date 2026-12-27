@@ -15,9 +15,13 @@ class StorageService {
   static const String engineVersionKey = 'engine.version.v1';
   static const String onboardingKey = 'onboarding.done.v1';
   static const String welcomeKey = 'welcome.done.v1';
+  static const String recentChannelsKey = 'youtube.recent.v1';
 
   /// أقصى عدد عناصر في السجل. الأقدم بيتمسح أول.
   static const int maxHistory = 200;
+
+  /// عدد القنوات المحفوظة في «اتفتحت قريبًا».
+  static const int maxRecentChannels = 6;
 
   Future<List<DownloadItem>> loadHistory() async {
     final prefs = await SharedPreferences.getInstance();
@@ -124,6 +128,30 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final value = prefs.getString(engineVersionKey);
     return value == null || value.isEmpty ? null : value;
+  }
+
+  /// آخر ٦ قنوات أو قوايم تشغيل اتفتحت من تاب يوتيوب.
+  Future<List<RecentChannel>> loadRecentChannels() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(recentChannelsKey);
+    if (raw == null || raw.isEmpty) return <RecentChannel>[];
+    try {
+      final value = jsonDecode(raw);
+      if (value is! List) return <RecentChannel>[];
+      return value
+          .map(RecentChannel.fromJson)
+          .whereType<RecentChannel>()
+          .take(maxRecentChannels)
+          .toList();
+    } catch (_) {
+      return <RecentChannel>[];
+    }
+  }
+
+  Future<void> saveRecentChannels(List<RecentChannel> channels) async {
+    final prefs = await SharedPreferences.getInstance();
+    final capped = channels.take(maxRecentChannels).map((item) => item.toJson()).toList();
+    await prefs.setString(recentChannelsKey, jsonEncode(capped));
   }
 
   Future<void> saveEngineUpdate({required DateTime at, String? version}) async {

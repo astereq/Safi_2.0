@@ -9,8 +9,14 @@ class MainActivity : FlutterActivity() {
 
     private var shareChannel: MethodChannel? = null
 
+    /// مسار جاي مع فتح التطبيق (إشعار التحديث مثلًا) قبل ما Flutter يبقى جاهز.
+    private var routeChannel: MethodChannel? = null
+
     /// نص مشترك وصل قبل ما Flutter يبقى جاهز (التطبيق كان مقفول).
     private var pendingSharedText: String? = null
+
+    /// مسار فتح وصل قبل ما Flutter يبقى جاهز.
+    private var pendingRoute: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -49,6 +55,30 @@ class MainActivity : FlutterActivity() {
             }
         }
         pendingSharedText = sharedText(intent)
+
+        // مسار الفتح: إشعار «فيه إصدار جديد» بيفتح التطبيق على صف التحديث.
+        // نفس فكرة المشاركة: لو التطبيق كان مقفول بنحتفظ بالمسار لحد ما
+        // الواجهة تسأل، ولو كان شغّال بنبعته على القناة على طول.
+        routeChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "safi/route",
+        ).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "initialRoute" -> {
+                        result.success(pendingRoute)
+                        pendingRoute = null
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+        pendingRoute = route(intent)
+
+        // فحص التحديث الدوري في الخلفية: بيتجدول هنا عشان يبقى شغّال من أول
+        // فتح، وبيتبعت كل مرة (نفس الرقم = تحديث للمهمة مش تكرار).
+        UpdateCheckJob.schedule(this)
+        UpdateNotifications.ensureChannel(this)
     }
 
     /// المستخدم رجع للتطبيق (مثلًا بعد ما سمح بتثبيت التطبيقات): لو فيه نسخة
@@ -58,17 +88,36 @@ class MainActivity : FlutterActivity() {
         InstallGate.resumeIfReady(this)
     }
 
-    /// التطبيق شغّال في الخلفية والمستخدم عمل «مشاركة» لتاني.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val text = sharedText(intent) ?: return
+        deliverRoute(route(intent))
+        val text = sharedText(intent)
+        if (text != null) deliverSharedText(text)
+    }
+
+    private fun deliverRoute(route: String?) {
+        if (route == null) return
+        val channel = routeChannel
+        if (channel == null) {
+            pendingRoute = route
+        } else {
+            channel.invokeMethod("route", route)
+        }
+    }
+
+    private fun deliverSharedText(text: String) {
         val channel = shareChannel
         if (channel == null) {
             pendingSharedText = text
         } else {
             channel.invokeMethod("shared", text)
         }
+    }
+
+    /// المسار اللي جه مع الـintent (لو فيه).
+    private fun route(intent: Intent?): String? {
+        return intent?.getStringExtra(UpdateNotifications.EXTRA_ROUTE)
     }
 
     private fun sharedText(intent: Intent?): String? {

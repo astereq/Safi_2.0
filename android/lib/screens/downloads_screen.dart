@@ -431,7 +431,7 @@ class _DetailsSheet extends StatelessWidget {
     final done = item.phase == DownloadPhase.done;
     final (stateText, stateColor) = switch (item.phase) {
       DownloadPhase.queued => ('في الانتظار', SafiColors.muted),
-      DownloadPhase.running => ('بينزّل', SafiColors.gold),
+      DownloadPhase.running => ('بيتنزّل', SafiColors.gold),
       DownloadPhase.paused => ('متوقف مؤقتًا', SafiColors.gold),
       DownloadPhase.done => ('تم', SafiColors.green),
       DownloadPhase.failed => ('فشل', SafiColors.red),

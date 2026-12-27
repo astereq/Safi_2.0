@@ -122,7 +122,7 @@ class DownloadRow extends StatelessWidget {
   Widget _headline({required bool failed, required bool active, required Color accent}) {
     final (label, color) = switch (item.phase) {
       DownloadPhase.queued => ('في الانتظار', SafiColors.muted),
-      DownloadPhase.running => ('تنزيل', SafiColors.gold),
+      DownloadPhase.running => ('بيتنزّل', SafiColors.gold),
       DownloadPhase.paused => ('متوقف', SafiColors.gold),
       DownloadPhase.done => ('تم', SafiColors.green),
       DownloadPhase.failed => ('فشل', SafiColors.red),

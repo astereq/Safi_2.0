@@ -556,6 +556,13 @@ class _UpdateRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                   ],
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 7),
+                    child: Text(
+                      'دوسة واحدة: بينزّل ويبدأ التثبيت لوحده.',
+                      style: TextStyle(fontSize: 10, color: SafiColors.muted),
+                    ),
+                  ),
                   SizedBox(
                     height: 34,
                     child: FilledButton(
@@ -566,7 +573,7 @@ class _UpdateRow extends StatelessWidget {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
                       ),
                       child: Text(
-                        installing ? 'بينزّل…' : 'تنزيل وتثبيت',
+                        installing ? 'بيتنزّل…' : 'تحديث الآن',
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                       ),
                     ),

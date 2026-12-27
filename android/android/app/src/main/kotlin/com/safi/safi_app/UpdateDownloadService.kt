@@ -194,7 +194,7 @@ class UpdateDownloadService : Service() {
                 target = fetch(url, attempt)
                 val problem = verify(target, expected)
                 if (problem == null) {
-                    val status = InstallGate.install(this, target.absolutePath)
+                    val status = UpdateInstaller.install(this, target.absolutePath)
                     val phase = when (status) {
                         "permission" -> UpdateProgress.PERMISSION
                         "installing" -> UpdateProgress.INSTALLING

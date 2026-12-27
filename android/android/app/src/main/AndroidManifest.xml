@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <!-- تحديث التطبيق من جوه التطبيق: تنزيل الـAPK وتسليمه لمثبّت النظام. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- فحص التحديث الدوري بيفضل مجدول بعد إعادة تشغيل الجهاز. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application
         android:label="Safi"
         android:name="${applicationName}"
@@ -68,6 +70,30 @@
             android:name=".UpdateDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- فحص التحديث في الخلفية: JobScheduler، من غير أي مكتبة إضافية. -->
+        <service
+            android:name=".UpdateCheckJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- إعادة جدولة الفحص بعد إعادة تشغيل الجهاز. -->
+        <receiver
+            android:name=".UpdateBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+            </intent-filter>
+        </receiver>
+
+        <!-- نتيجة جلسة تثبيت التحديث (PackageInstaller). -->
+        <receiver
+            android:name=".InstallResultReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.safi.safi_app.UPDATE_INSTALL_RESULT"/>
+            </intent-filter>
+        </receiver>
 
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

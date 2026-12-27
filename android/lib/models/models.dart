@@ -362,3 +362,29 @@ class AppSettings {
     );
   }
 }
+
+/// قناة أو قائمة تشغيل اتفتحت قبل كده، بتظهر في «قنوات اتفتحت قريبًا».
+class RecentChannel {
+  const RecentChannel({required this.title, required this.url});
+
+  final String title;
+  final String url;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{'title': title, 'url': url};
+
+  /// قراءة متسامحة: أي عنصر ناقص أو نوعه غلط بيترجع null ويتشال.
+  static RecentChannel? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final title = raw['title'];
+    final url = raw['url'];
+    if (url is! String || url.trim().isEmpty) return null;
+    final name = title is String && title.trim().isNotEmpty ? title.trim() : 'قناة';
+    return RecentChannel(title: name, url: url.trim());
+  }
+
+  @override
+  bool operator ==(Object other) => other is RecentChannel && other.url == url;
+
+  @override
+  int get hashCode => url.hashCode;
+}
