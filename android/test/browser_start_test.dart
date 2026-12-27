@@ -84,6 +84,11 @@ void main() {
         BrowserStartPanelState.youtubeTarget('youtu.be/abc'),
         'https://youtu.be/abc',
       );
+      // صفحة يوتيوب الرئيسية مش بتفتح: بتتحوّل لبحث بدل ما تفتح الفيد.
+      expect(
+        BrowserStartPanelState.youtubeTarget('https://m.youtube.com/'),
+        contains('search_query='),
+      );
     });
 
     test('عنوان مش يوتيوب بيتحوّل لبحث', () {

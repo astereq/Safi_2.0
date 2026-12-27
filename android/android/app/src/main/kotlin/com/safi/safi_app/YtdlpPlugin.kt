@@ -1141,15 +1141,14 @@ class YtdlpPlugin(
             while (keys.hasNext()) {
                 val code = keys.next()
                 if (code.isNullOrBlank() || !seen.add(code)) continue
-                val list = source.optJSONArray(code)
-                val first = list?.optJSONObject(0)
-                val name = first?.optString("name").orEmpty().ifBlank { code }
+                val entry = bestCaptionEntry(source.optJSONArray(code))
+                val name = entry?.optString("name").orEmpty().ifBlank { code }
                 tracks.add(
                     mapOf(
                         "code" to code,
                         "name" to name,
                         "auto" to automatic,
-                        "url" to first?.optString("url").orEmpty(),
+                        "url" to entry?.optString("url").orEmpty(),
                     )
                 )
             }
@@ -1159,6 +1158,27 @@ class YtdlpPlugin(
         return tracks.sortedWith(
             compareBy({ subtitlePriority(it["code"] as String) }, { it["code"] as String })
         )
+    }
+
+    /**
+     * المحرك بيرجّع لكل لغة كذا صيغة في نفس القايمة، والأول مش دايماً vtt:
+     * بيبدأ بـ json3 وبعده srv1/srv2/srv3 وttml، والـvtt بييجي في الآخر.
+     * وأحيانًا الـvtt نفسه بيكون قايمة تشغيل HLS (`hls_timedtext`) مش ملف
+     * ترجمة، فتحميلها بيرجّع `#EXTM3U` ومفيش ولا سطر كلام.
+     *
+     * فبنختار أول صيغة تتقرأ على طول: vtt اللي مش قايمة تشغيل، وبعدها srt،
+     * وبعدها json3 (والتطبيق فاهمه)، وأخيرًا أول عنصر زي ما هو.
+     */
+    private fun bestCaptionEntry(list: JSONArray?): JSONObject? {
+        if (list == null) return null
+        val entries = (0 until list.length()).mapNotNull { list.optJSONObject(it) }
+        if (entries.isEmpty()) return null
+        fun isPlaylist(entry: JSONObject) =
+            entry.optString("url").orEmpty().contains("hls_timedtext")
+        fun pick(ext: String) = entries.firstOrNull {
+            it.optString("ext") == ext && !isPlaylist(it)
+        }
+        return pick("vtt") ?: pick("srt") ?: pick("json3") ?: entries.first()
     }
 
     private fun probe(call: MethodCall, result: MethodChannel.Result) {
@@ -1194,6 +1214,33 @@ class YtdlpPlugin(
                         }
                         return@execute
                     }
+                    // عميل الفيديو بيرجّع أحيانًا من غير ترجمات. لو القايمة
+                    // فاضية، بنسأل عميل الويب (اللي بيرجّعها) في الخلفية
+                    // وبنبعت الترجمات للواجهة وهي مفتوحة.
+                    if (subtitleTracksFrom(root).isEmpty()) {
+                        val captionTarget = finalUrl
+                        Thread {
+                            try {
+                                val captionRoot = dumpJson(captionTarget, "web", attempts = 1)
+                                val tracks = subtitleTracksFrom(captionRoot)
+                                if (tracks.isNotEmpty()) {
+                                    mainHandler.post {
+                                        events?.success(
+                                            mapOf(
+                                                "type" to "subtitles",
+                                                "url" to target,
+                                                "subtitles" to tracks,
+                                            )
+                                        )
+                                    }
+                                }
+                            } catch (error: Throwable) {
+                                lastProbeReport += "\ncaptions client failed: " +
+                                    (error.message ?: "").take(300)
+                            }
+                        }.start()
+                    }
+
                     val limited = !richEnough(root)
                     val jsonFormats = root.optJSONArray("formats")?.length() ?: 0
                     lastProbeReport = "probe json: client=" + client + " formats=" + jsonFormats +

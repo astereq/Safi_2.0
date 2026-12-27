@@ -16,6 +16,7 @@ class DownloadsScreen extends StatefulWidget {
     required this.onRemove,
     required this.onRetry,
     required this.onOpen,
+    required this.onOpenExternal,
     required this.onShare,
     required this.onOpenFolder,
     required this.onPause,
@@ -33,6 +34,9 @@ class DownloadsScreen extends StatefulWidget {
   final ValueChanged<DownloadItem> onRemove;
   final ValueChanged<DownloadItem> onRetry;
   final ValueChanged<DownloadItem> onOpen;
+
+  /// فتح الملف في مشغّل تاني على الجهاز (اختيار صريح).
+  final ValueChanged<DownloadItem> onOpenExternal;
   final ValueChanged<DownloadItem> onShare;
   final ValueChanged<DownloadItem> onOpenFolder;
   final ValueChanged<DownloadItem> onPause;
@@ -324,6 +328,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           onRemove: () => widget.onRemove(item),
                           onRetry: () => widget.onRetry(item),
                           onOpen: () => widget.onOpen(item),
+                          onOpenExternal: () => widget.onOpenExternal(item),
                           onShare: () => widget.onShare(item),
                           onOpenFolder: () => widget.onOpenFolder(item),
                           onPause: () => widget.onPause(item),

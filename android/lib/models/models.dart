@@ -79,6 +79,36 @@ class MediaInfo {
   final List<SubtitleTrack> subtitles;
 }
 
+/// دمج حدث تحديث الجودات في بيانات الفيديو المعروضة.
+///
+/// الحدث بييجي من عميل تاني رجّع صورة أكمل. المشكلة اللي كانت بتضيّع
+/// الترجمات: الدمج القديم كان بيبني `MediaInfo` جديد من غير ما يمرّر
+/// `subtitles`، فأول تحديث من أي عميل كان بيمسح قايمة اللغات اللي الفحص
+/// رجّعها، والواجهة تقول «الفيديو ده مفيهوش ترجمة» لكل فيديو.
+///
+/// القاعدة هنا: الترجمات بتيجي من الحدث لو بعتها، وإلا بتفضل زي ما هي.
+MediaInfo mergeFormatsEvent(MediaInfo media, Map<String, dynamic> event) {
+  final rawFormats = event['formats'];
+  final formats = rawFormats is List
+      ? rawFormats
+          .whereType<Map>()
+          .map((entry) => FormatOption.fromMap(Map<String, dynamic>.from(entry)))
+          .toList()
+      : media.formats;
+  final incoming = subtitleTracksFromPayload(event['subtitles']);
+  return MediaInfo(
+    title: media.title,
+    uploader: media.uploader,
+    source: media.source,
+    durationSeconds: media.durationSeconds,
+    thumbnailUrl: media.thumbnailUrl,
+    formats: formats,
+    isDemo: media.isDemo,
+    limited: event['limited'] == true,
+    subtitles: incoming ?? media.subtitles,
+  );
+}
+
 /// حالة التنزيل. `queued` و`paused` اتضافوا مع الطابور، والقراءة من السجل
 /// القديم بتشتغل عادي لأن الأسماء القديمة لسه موجودة زي ما هي.
 enum DownloadPhase { queued, running, paused, done, failed, cancelled }

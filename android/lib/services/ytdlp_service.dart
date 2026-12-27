@@ -476,10 +476,7 @@ class YtdlpService {
       thumbnailUrl: raw['thumbnailUrl'] as String?,
       formats: formats,
       limited: raw['limited'] == true,
-      subtitles: (raw['subtitles'] as List<dynamic>? ?? const [])
-          .whereType<Map>()
-          .map((entry) => SubtitleTrack.fromMap(Map<String, dynamic>.from(entry)))
-          .toList(),
+      subtitles: subtitleTracksFromPayload(raw['subtitles']) ?? const <SubtitleTrack>[],
     );
   }
 

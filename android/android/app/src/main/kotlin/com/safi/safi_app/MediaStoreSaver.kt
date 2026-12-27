@@ -52,6 +52,13 @@ object MediaStoreSaver {
                     // «مشاركة».
                     val actualName = displayNameOf(resolver, uri) ?: displayName
                     source.delete()
+                    // المسار المطلق مش النسبي: التطبيق بيشغّل الملف بنفسه،
+                    // ومحتاج مسار يقدر يقراه زي ما هو.
+                    val absolute = File(
+                        Environment.getExternalStorageDirectory(),
+                        "$relative/$actualName",
+                    )
+                    if (absolute.exists()) return absolute.absolutePath
                     return "$relative/$actualName"
                 }
             } catch (t: Throwable) {

@@ -5,9 +5,35 @@ import 'package:safi_app/services/browser_policy.dart';
 void main() {
   group('قرار التنقّل', () {
     test('https و http بيكمّلوا', () {
-      expect(BrowserPolicy.decide('https://m.youtube.com/'), BrowserNavDecision.follow);
       expect(BrowserPolicy.decide('https://www.youtube.com/watch?v=abc'), BrowserNavDecision.follow);
+      expect(BrowserPolicy.decide('https://m.youtube.com/results?search_query=x'), BrowserNavDecision.follow);
+      expect(BrowserPolicy.decide('https://youtu.be/abc'), BrowserNavDecision.follow);
       expect(BrowserPolicy.decide('http://example.com/x'), BrowserNavDecision.follow);
+    });
+
+    test('سطوح يوتيوب الممنوعة بتترفض: الرئيسية والريلز والإعدادات', () {
+      for (final url in <String>[
+        'https://m.youtube.com/',
+        'https://www.youtube.com/',
+        'https://m.youtube.com/feed/trending',
+        'https://m.youtube.com/feed/subscriptions',
+        'https://www.youtube.com/shorts/abc',
+        'https://m.youtube.com/account',
+        'https://m.youtube.com/settings',
+        'https://m.youtube.com/premium',
+      ]) {
+        expect(BrowserPolicy.decide(url), BrowserNavDecision.ignore, reason: url);
+      }
+      // النتايج والفيديو والقناة مسموحين.
+      for (final url in <String>[
+        'https://m.youtube.com/results?search_query=x',
+        'https://m.youtube.com/watch?v=abc',
+        'https://www.youtube.com/@handle',
+        'https://www.youtube.com/channel/UC123',
+        'https://www.youtube.com/playlist?list=PL1',
+      ]) {
+        expect(BrowserPolicy.decide(url), BrowserNavDecision.follow, reason: url);
+      }
     });
 
     test('أي مخطط تاني بيترفض في صمت', () {

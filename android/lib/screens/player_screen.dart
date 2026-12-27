@@ -105,7 +105,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       client.close();
       if (!mounted) return;
       setState(() {
-        _cues = parseVtt(text);
+        _cues = parseCues(text);
         _loadingTrack = false;
       });
     } catch (_) {

@@ -103,7 +103,8 @@ void main() {
     await tester.tap(find.text('الترجمة'));
     await tester.pumpAndSettle();
     expect(find.text('العربية'), findsOneWidget);
-    expect(find.text('English · تلقائي'), findsOneWidget);
+    // أسماء اللغات بتتكتب بالعربي في الواجهة العربية.
+    expect(find.text('الإنجليزية · تلقائي'), findsOneWidget);
 
     await tester.tap(find.text('العربية'));
     await tester.pumpAndSettle();
@@ -202,5 +203,66 @@ void main() {
     await tester.pump();
     expect(find.text('ترجمة'), findsNothing);
     expect(find.textContaining('الترجمة معاها'), findsOneWidget);
+  });
+
+  testWidgets('صف منزّل: فتح جوّه التطبيق، ومشغّل تاني كاختيار، ومكان الملف بصراحة', (tester) async {
+    var openedInside = 0;
+    var openedOutside = 0;
+
+    DownloadItem make(String path) => DownloadItem(
+          id: 'o',
+          title: 'فيديو',
+          label: '1080p · MP4',
+          phase: DownloadPhase.done,
+          percent: 100,
+          height: 1080,
+          kind: FormatKind.video,
+          savedPath: path,
+        );
+
+    await tester.pumpWidget(MaterialApp(
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: ListView(children: [
+            DownloadRow(
+              item: make('/storage/emulated/0/Movies/Safi/v.mp4'),
+              onOpen: () => openedInside++,
+              onOpenExternal: () => openedOutside++,
+              onRemove: () {},
+            ),
+          ]),
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    expect(find.text('فتح'), findsOneWidget);
+    expect(find.text('مشغّل تاني'), findsOneWidget);
+    expect(find.textContaining('محفوظ في مجلد Safi'), findsOneWidget);
+
+    await tester.tap(find.text('فتح'));
+    await tester.tap(find.text('مشغّل تاني'));
+    await tester.pump();
+    expect(openedInside, 1);
+    expect(openedOutside, 1);
+
+    // ملف في مساحة التطبيق: الصف بيقولها بدل ما يدّعي إنه في المجلد.
+    await tester.pumpWidget(MaterialApp(
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: ListView(children: [
+            DownloadRow(
+              item: make('/data/user/0/com.safi.safi_app/files/Movies/Safi/v.mp4'),
+              onOpen: () {},
+              onRemove: () {},
+            ),
+          ]),
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(find.textContaining('محفوظ جوّه التطبيق'), findsOneWidget);
   });
 }

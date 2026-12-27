@@ -14,6 +14,7 @@ import 'screens/admin_screen.dart';
 import 'screens/browser_screen.dart';
 import 'screens/downloads_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/player_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/youtube_screen.dart';
 import 'services/app_launcher.dart';
@@ -76,6 +77,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   bool _askedForNotifications = false;
   StreamSubscription<Map<String, dynamic>>? _progressSub;
   Timer? _demoTimer;
+
+  /// مؤقّت الفحص المبكر للرابط، وآخر رابط اتفحص مبكرًا.
+  Timer? _prefetchTimer;
+  String? _lastPrefetched;
 
   int _tab = 0;
   bool _probing = false;
@@ -277,6 +282,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _prefetchTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _progressSub?.cancel();
     _demoTimer?.cancel();
@@ -424,10 +430,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       final request = await client.getUrl(Uri.parse(url));
       final response = await request.close();
       if (response.statusCode != 200) return;
-      final text = await response.transform(utf8.decoder).join();
-      if (text.trim().isEmpty) return;
+      final raw = await response.transform(utf8.decoder).join();
+      if (raw.trim().isEmpty) return;
+      // المحرك ممكن يرجّع json3 أو srt أو قايمة تشغيل HLS بدل vtt، والملف
+      // اللي بيتحفظ جنب الفيديو لازم يكون vtt حقيقي عشان أي مشغّل يقراه.
+      final cues = parseCues(raw);
+      if (cues.isEmpty) return;
       final temp = File('${Directory.systemTemp.path}/${subtitleFileName(item.title, track.code)}');
-      await temp.writeAsString(text, flush: true);
+      await temp.writeAsString(cuesToVtt(cues), flush: true);
       final saved = await _service.publishSubtitle(path: temp.path);
       if (!mounted) return;
       if (saved == null || saved.isEmpty) {
@@ -576,22 +586,36 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       return;
     }
     // تحديث قايمة الجودات: عميل تاني رجّع صورة أكمل من اللي اتعرضت.
+    // ترجمات وصلت بعد ما الشيت فتح: بنحدّث القايمة المعروضة على طول.
+    if (event['type'] == 'subtitles') {
+      final url = event['url'] as String?;
+      final media = _media;
+      if (url == null || media == null || url != _lastUrl) return;
+      final tracks = _tracksFromEvent(event['subtitles']);
+      if (tracks == null || tracks.isEmpty) return;
+      final updated = MediaInfo(
+        title: media.title,
+        uploader: media.uploader,
+        source: media.source,
+        durationSeconds: media.durationSeconds,
+        thumbnailUrl: media.thumbnailUrl,
+        formats: media.formats,
+        isDemo: media.isDemo,
+        limited: media.limited,
+        subtitles: tracks,
+      );
+      setState(() => _media = updated);
+      _mediaNotifier.value = updated;
+      return;
+    }
+
     if (event['type'] == 'formats') {
       final url = event['url'] as String?;
       final media = _media;
       if (url == null || media == null || url != _lastUrl) return;
       final formats = (event['formats'] as List<dynamic>? ?? const []);
       if (formats.isEmpty) return;
-      final upgraded = MediaInfo(
-        title: media.title,
-        uploader: media.uploader,
-        source: media.source,
-        durationSeconds: media.durationSeconds,
-        thumbnailUrl: media.thumbnailUrl,
-        formats: formats.map((entry) => FormatOption.fromMap(Map<String, dynamic>.from(entry as Map))).toList(),
-        isDemo: media.isDemo,
-        limited: event['limited'] == true,
-      );
+      final upgraded = mergeFormatsEvent(media, event);
       setState(() => _media = upgraded);
       _mediaNotifier.value = upgraded;
       return;
@@ -1223,14 +1247,49 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   }
 
   /// فتح الملف اللي خلص.
+  /// فتح الملف اللي خلص: المشغّل بتاع التطبيق نفسه، مش تطبيق بره.
+  ///
+  /// لو الملف مش موجود على الجهاز (اتمسح من بره) بنقولها بصراحة بدل ما
+  /// نفتح مشغّل تاني على حاجة مش موجودة.
   Future<void> _openItem(DownloadItem item) async {
     final path = item.savedPath;
     if (path == null || path.isEmpty) {
       _snack('مسار الملف مش معروف.');
       return;
     }
+    if (!path.startsWith('/')) {
+      // مسار نسبي من نسخة قديمة: بنسأل أندرويد يفتحه زي الأول.
+      final opened = await _service.openFile(path, isAudio: item.isAudio);
+      if (!opened) _snack('مش لاقي الملف على الجهاز، يمكن اتمسح.');
+      return;
+    }
+    final file = File(path);
+    if (!await file.exists()) {
+      _snack('الملف مش موجود على الجهاز، يمكن اتمسح.');
+      return;
+    }
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlayerScreen(
+          title: item.title,
+          url: path,
+          quality: item.label,
+          isLocal: true,
+        ),
+      ),
+    );
+  }
+
+  /// فتح الملف في مشغّل تاني على الجهاز: اختيار صريح، مش المسار الأساسي.
+  Future<void> _openItemExternally(DownloadItem item) async {
+    final path = item.savedPath;
+    if (path == null || path.isEmpty) {
+      _snack('مسار الملف مش معروف.');
+      return;
+    }
     final opened = await _service.openFile(path, isAudio: item.isAudio);
-    if (!opened) _snack('مش لاقي الملف على الجهاز، يمكن اتمسح.');
+    if (!opened) _snack('مش لاقي تطبيق يفتح الملف ده.');
   }
 
   /// فتح مجلد الملف في تطبيق الملفات: فيديو في Movies/Safi أو صوت في
@@ -1283,7 +1342,34 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   String _lastUrl = '';
 
-  void _setUrl(String url) => _lastUrl = url;
+  void _setUrl(String url) {
+    _lastUrl = url;
+    _schedulePrefetch(url);
+  }
+
+  List<SubtitleTrack>? _tracksFromEvent(Object? raw) => subtitleTracksFromPayload(raw);
+
+  /// فحص مبكر للرابط بعد ما المستخدم يخلص كتابته: الاستخراج بيبدأ قبل ما
+  /// يدوس تنزيل، فشيت الجودة بيفتح على طول بدل ما يستنى دقيقة.
+  void _schedulePrefetch(String url) {
+    _prefetchTimer?.cancel();
+    final text = url.trim();
+    if (text.isEmpty || !UrlValidator.isAllowed(text)) return;
+    _prefetchTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (!mounted || _probing) return;
+      // نفس الرابط اللي اتعرض قبل كده: مفيش حاجة نعملها.
+      if (_media != null && _lastPrefetched == text) return;
+      _lastPrefetched = text;
+      _service.probe(text).then((media) {
+        if (!mounted || _lastUrl.trim() != text) return;
+        if (_media != null) return;
+        setState(() => _media = media);
+        _mediaNotifier.value = media;
+      }).catchError((Object _) {
+        // الفحص المبكر مش وعد: لو فشل، الفحص العادي وقت الضغط بيقول السبب.
+      });
+    });
+  }
 
   /// نفس السناك بار، بس معاه زرار «إعادة المحاولة» بيكمّل تثبيت النسخة
   /// اللي نزلت خلاص، مش بينزّلها تاني.
@@ -1700,6 +1786,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 onRemove: _removeDownload,
                 onRetry: _retry,
                 onOpen: _openItem,
+                onOpenExternal: _openItemExternally,
                 onShare: _shareItem,
                 onOpenFolder: _openFolder,
                 onPause: _pauseDownload,

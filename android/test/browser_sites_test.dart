@@ -32,8 +32,13 @@ void main() {
       expect(Uri.parse(urlOf('Instagram')).host, 'www.instagram.com');
     });
 
-    test('كل عنوان في الجدول بيعدّي سياسة المتصفح', () {
+    test('كل عنوان في الجدول بيعدّي سياسة المتصفح، ما عدا يوتيوب', () {
       for (final site in browserSites) {
+        // يوتيوب مابيفتحش صفحته الرئيسية: الشرائح بتفتح لوحة بحث بدل العنوان.
+        if (site.name == 'YouTube') {
+          expect(BrowserPolicy.decide(site.url), BrowserNavDecision.ignore);
+          continue;
+        }
         expect(BrowserPolicy.decide(site.url), BrowserNavDecision.follow, reason: site.name);
       }
     });

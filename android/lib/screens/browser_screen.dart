@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/browser_policy.dart';
+import '../services/youtube_chrome_hide.dart';
 import '../theme/app_theme.dart';
 import '../widgets/browser_chrome.dart';
 
@@ -49,6 +50,9 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
   bool _canGoBack = false;
   String? _currentUrl;
 
+  /// آخر صفحة نتايج: لو المستخدم داس على الرئيسية أو الريلز بنرجّعه لها.
+  String? _lastResultsUrl;
+
   /// أول صفحة اترسمت خلاص: بعدها التحميل بيتعرض كسطر رفيع مش دوّارة.
   bool _painted = false;
 
@@ -81,6 +85,7 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
             _syncCanGoBack();
           },
           onPageFinished: (url) {
+            _hideYoutubeChrome();
             if (!mounted) return;
             setState(() {
               _loading = false;
@@ -89,10 +94,19 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
             });
             _syncCanGoBack();
           },
-          onNavigationRequest: (request) =>
-              BrowserPolicy.decide(request.url) == BrowserNavDecision.follow
-                  ? NavigationDecision.navigate
-                  : NavigationDecision.prevent,
+          onNavigationRequest: (request) {
+            if (BrowserPolicy.decide(request.url) == BrowserNavDecision.follow) {
+              return NavigationDecision.navigate;
+            }
+            // صفحة ممنوعة (الرئيسية أو الريلز أو الإعدادات): بنرفضها، ولو
+            // عندنا نتايج قبل كده بنرجّعه لها بدل ما نسيب الشاشة سودة.
+            final blocked = Uri.tryParse(request.url);
+            if (blocked != null && isBlockedYoutubeSurface(blocked)) {
+              final results = _lastResultsUrl;
+              if (results != null) _controller?.loadRequest(Uri.parse(results));
+            }
+            return NavigationDecision.prevent;
+          },
           onWebResourceError: (error) {
             if (!BrowserPolicy.isFatalLoadError(
               errorCode: error.errorCode,
@@ -158,6 +172,18 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
     );
   }
 
+  /// بيشيل هيكل يوتيوب (الشريط العلوي وشريط التنقّل ورفوف الريلز) من
+  /// الصفحة. شكلي بحت: لو يوتيوب غيّرت أسماء عناصرها بيرجع يبان، والصفحة
+  /// نفسها مابتتأثرش.
+  void _hideYoutubeChrome() {
+    final controller = _controller;
+    final url = _currentUrl;
+    if (controller == null || url == null) return;
+    final uri = Uri.tryParse(url);
+    if (uri == null || !isYoutubeHost(uri.host)) return;
+    controller.runJavaScript(hideYoutubeChromeScript);
+  }
+
   void _reload() {
     if (_failed) {
       setState(() {
@@ -176,6 +202,7 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
 
   /// من صفحة البداية: بننشئ المتصفح على العنوان اللي المستخدم كتبه.
   void _startFrom(String url) {
+    if (url.contains('/results?')) _lastResultsUrl = url;
     if (kIsWeb) {
       widget.onOpenExternal(url);
       return;
@@ -195,11 +222,12 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
+    // زر الرجوع بتاع أندرويد بيقفل المتصفح ويرجّع المستخدم للرئيسية على
+    // طول، من أي صفحة: مش بنسلّمه لتاريخ الـWebView، لأن صفحات زي يوتيوب
+    // وفيسبوك بتمسك التاريخ وبتحبس المستخدم جوّه.
     return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _handleBack();
-      },
+      canPop: true,
+      onPopInvokedWithResult: (didPop, _) {},
       child: BrowserChrome(
         title: widget.title,
         startPanel: controller == null ? _startPanel() : null,

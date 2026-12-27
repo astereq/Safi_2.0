@@ -39,6 +39,7 @@ class BrowserPolicy {
     if (uri == null) return BrowserNavDecision.ignore;
     if (uri.scheme != 'http' && uri.scheme != 'https') return BrowserNavDecision.ignore;
     if (isDownloadAttempt(uri)) return BrowserNavDecision.ignore;
+    if (isBlockedYoutubeSurface(uri)) return BrowserNavDecision.ignore;
     return BrowserNavDecision.follow;
   }
 
@@ -66,4 +67,58 @@ class BrowserPolicy {
     if (errorCode == -999) return false;
     return true;
   }
+}
+
+/// مسارات يوتيوب الممنوعة: الرئيسية والريلز والإعدادات والحساب.
+const List<String> blockedYoutubePrefixes = <String>[
+  '/feed',
+  '/shorts',
+  '/account',
+  '/settings',
+  '/premium',
+  '/trending',
+  '/gaming',
+  '/upload',
+  '/paid_memberships',
+];
+
+/// مسارات يوتيوب المسموحة: البحث، الفيديو، قوايم التشغيل، والقنوات.
+const List<String> allowedYoutubePrefixes = <String>[
+  '/results',
+  '/watch',
+  '/playlist',
+  '/@',
+  '/channel/',
+  '/c/',
+  '/user/',
+  '/hashtag/',
+];
+
+bool isYoutubeHost(String host) {
+  final value = host.toLowerCase();
+  return value == 'youtube.com' ||
+      value.endsWith('.youtube.com') ||
+      value == 'youtu.be' ||
+      value.endsWith('.youtu.be');
+}
+
+/// الصفحة دي سطح يوتيوب ممنوع (الرئيسية، الريلز، الإعدادات...)؟
+///
+/// القرار على شكل العنوان مش على شكل الصفحة: مش بيتأثر بتغيير يوتيوب
+/// لشكل صفحاتها، وبيعتمد على مسارات معروفة.
+bool isBlockedYoutubeSurface(Uri uri) {
+  if (!isYoutubeHost(uri.host)) return false;
+  // روابط youtu.be المختصرة دايمًا فيديو واحد.
+  final host = uri.host.toLowerCase();
+  if (host == 'youtu.be' || host.endsWith('.youtu.be')) return false;
+  final path = uri.path.toLowerCase();
+  if (path.isEmpty || path == '/') return true;
+  for (final prefix in blockedYoutubePrefixes) {
+    if (path == prefix || path.startsWith('$prefix/')) return true;
+  }
+  for (final prefix in allowedYoutubePrefixes) {
+    if (path.startsWith(prefix)) return false;
+  }
+  // أي مسار يوتيوب تاني مش في القايمة المسموحة بيتقفل.
+  return true;
 }

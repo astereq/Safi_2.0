@@ -26,6 +26,7 @@ class DownloadRow extends StatelessWidget {
     this.onMoveDown,
     this.onDetails,
     this.onSubtitle,
+    this.onOpenExternal,
   });
 
   final DownloadItem item;
@@ -46,6 +47,9 @@ class DownloadRow extends StatelessWidget {
 
   /// فتح شيت التفاصيل: الضغط على اسم الملف بيفتحه.
   final VoidCallback? onDetails;
+
+  /// فتح الملف في مشغّل تاني على الجهاز.
+  final VoidCallback? onOpenExternal;
 
   /// جلب ترجمة لملف نزل خلاص. بيظهر بس لما يكون فيه لغات متاحة ولسه
   /// مفيش ترجمة محفوظة مع الملف.
@@ -165,6 +169,29 @@ class DownloadRow extends StatelessWidget {
                 style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: color),
               ),
             ),
+            // الترجمة اللي نزلت مع الملف: شيب صغير جنب حالة التنزيل، مش
+            // ملزوق في آخر سطر طويل يتقص على شاشة ضيقة.
+            if (item.subtitlePath != null) ...[
+              const SizedBox(width: 5),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: SafiColors.goldDim,
+                  borderRadius: BorderRadius.circular(SafiRadius.chip),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.subtitles_outlined, size: 10, color: SafiColors.gold),
+                    SizedBox(width: 3),
+                    Text(
+                      'الترجمة معاها',
+                      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: SafiColors.gold),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(width: 7),
             Expanded(
               child: Text(
@@ -323,6 +350,17 @@ class DownloadRow extends StatelessWidget {
               _Small(icon: Icons.folder_open_rounded, label: 'المجلد', color: SafiColors.muted, onTap: onOpenFolder),
             ],
           ),
+          // مشغّل تاني على الجهاز: اختيار صريح، مش المسار الأساسي.
+          if (onOpenExternal != null) ...[
+            const SizedBox(height: 8),
+            _Small(
+              icon: Icons.open_in_new_rounded,
+              label: 'مشغّل تاني',
+              color: SafiColors.muted,
+              onTap: onOpenExternal,
+              wide: true,
+            ),
+          ],
           // ترجمة لملف نزل خلاص: بتظهر بس لما تكون فيه لغات معروفة ولسه
           // مفيش ترجمة محفوظة، عشان مفيش زرار بيعمل حاجة فاضية.
           if (onSubtitle != null && item.subtitlePath == null && item.subtitleTracks.isNotEmpty) ...[
@@ -398,9 +436,18 @@ class DownloadRow extends StatelessWidget {
               ? 'نزل بجودة أقل لأن الدمج مش متاح'
               : '$quality · الدمج مش متاح فالجودة أقل';
         }
-        final base = quality == null ? 'محفوظ في مجلد Safi' : '$quality · محفوظ في مجلد Safi';
-        // الترجمة اللي نزلت مع الملف بتتقال هنا، مش في شاشة تانية.
-        return item.subtitlePath == null ? base : '$base · الترجمة معاها';
+        // المكان الحقيقي: مجلد صافي اللي بيبان في الجاليري، أو مساحة
+        // التطبيق لو النشر ماحصلش.
+        final path = item.savedPath ?? '';
+        final inSafiFolder = path.contains('/Movies/Safi/') ||
+            path.contains('/Music/Safi/') ||
+            path.startsWith('Movies/') ||
+            path.startsWith('Music/');
+        // مساحة التطبيق (/data/...) مش مجلد صافي اللي بيبان في الجاليري.
+        final publicPath = inSafiFolder && !path.contains('/data/');
+        final where = publicPath ? 'محفوظ في مجلد Safi' : 'محفوظ جوّه التطبيق';
+        final base = quality == null ? where : '$quality · $where';
+        return base;
       case DownloadPhase.failed:
         // الجملة الودّية في الصندوق تحت هي كل اللي المستخدم بيشوفه؛
         // مفيش سطر تاني يقول نفس الحاجة بشكل تقني.
