@@ -131,6 +131,22 @@ void main() {
     expect(find.textContaining('ConnectivityService'), findsNothing);
   });
 
+  testWidgets('انقطاع النت بيسيب الصف مستني مش فاشل', (tester) async {
+    final item = DownloadItem(
+      id: 'w',
+      title: 'فيديو',
+      label: '1080p',
+      phase: DownloadPhase.running,
+      percent: 42,
+    )..waitingNetwork = true;
+    await tester.pumpWidget(_host(DownloadRow(item: item)));
+
+    expect(find.text('مستني الشبكة…'), findsOneWidget);
+    // مش حالة فشل: مفيش شيب «فشل» ولا «متوقف».
+    expect(find.text('فشل'), findsNothing);
+    expect(find.text('متوقف'), findsNothing);
+  });
+
   testWidgets('مفيش أي مدخل لصفحة الأدمن في الإعدادات', (tester) async {
     tester.view.devicePixelRatio = 2.0;
     tester.view.physicalSize = const Size(390 * 2, 1400 * 2);

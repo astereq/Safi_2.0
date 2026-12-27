@@ -96,7 +96,55 @@ class UpdateDownloadService : Service() {
         /** رقم المحاولة الحالية، بيظهر في الإشعار لو فيه إعادة محاولة. */
         private var attemptNumber = 1
 
+        /** فيه تنزيل شغّال دلوقتي؟ تنزيل تاني في نفس الوقت بيفسد الملف. */
+        @Volatile
+        private var running = false
+
+        /** مسار النسخة المنزّلة، في مكان واحد بدل ما يتكرر في كل مكان. */
+        private fun targetFile(context: Context): File =
+            File(File(context.cacheDir, "updates"), "safi-update.apk")
+
+        /// نسخة نزلت قبل كده وحجمها مطابق للمعلن من GitHub: بتتثبّت على طول
+        /// بدل ما تتنزّل تاني.
+        private fun cachedApk(context: Context, expected: Long): File? {
+            val file = targetFile(context)
+            if (!file.exists() || file.length() < 1_000_000L) return null
+            if (expected > 0 && file.length() != expected) return null
+            return file
+        }
+
+        /**
+         * يثبّت النسخة المنزّلة من غير أي تنزيل.
+         *
+         * بيرجّع نفس رموز UpdateInstaller: installing / permission / failed،
+         * وزود "missing" لو مفيش ملف.
+         */
+        fun installCached(context: Context): String {
+            val file = targetFile(context)
+            if (!file.exists() || file.length() < 1_000_000L) return "missing"
+            val status = UpdateInstaller.install(context, file.absolutePath)
+            UpdateProgress.finish(
+                when (status) {
+                    "permission" -> UpdateProgress.PERMISSION
+                    "installing" -> UpdateProgress.INSTALLING
+                    else -> UpdateProgress.FAILED
+                },
+                if (status == "failed") "مقدرتش أفتح شاشة التثبيت." else null,
+            )
+            return status
+        }
+
         fun start(context: Context, url: String, expectedSize: Long) {
+            // تنزيل شغّال بالفعل؟ الطلب الجديد بيتجاهل بدل ما يفتح تنزيل
+            // تاني على نفس الملف (اللي كان بيخلي الاتنين يفشلوا).
+            if (running) return
+            // النسخة موجودة ومطابقة؟ مفيش سبب ننزّلها تاني: بنثبّتها.
+            val cached = cachedApk(context, expectedSize)
+            if (cached != null) {
+                installCached(context)
+                return
+            }
+            running = true
             UpdateProgress.begin()
             cancelled.set(false)
             val intent = Intent(context, UpdateDownloadService::class.java).apply {
@@ -111,12 +159,14 @@ class UpdateDownloadService : Service() {
                     context.startService(intent)
                 }
             } catch (t: Throwable) {
+                running = false
                 UpdateProgress.finish(UpdateProgress.FAILED, "النظام رفض يبدأ التنزيل في الخلفية.")
             }
         }
 
         fun cancel(context: Context) {
             cancelled.set(true)
+            running = false
             try {
                 context.startService(
                     Intent(context, UpdateDownloadService::class.java).apply { action = ACTION_CANCEL }
@@ -160,7 +210,21 @@ class UpdateDownloadService : Service() {
                 // لازم startForeground فورًا بعد startForegroundService، وإلا
                 // النظام بيرمي استثناء وبيقتل الخدمة.
                 val expected = intent.getLongExtra(EXTRA_SIZE, 0L)
-                startForeground(NOTIFICATION_ID, build(0, 0, 0))
+                // نفس اللي DownloadService بيعمله: النظام ممكن يرفض الخدمة
+                // الأمامية (تطبيق في الخلفية، أو نوع dataSync ممنوع في الحالة
+                // دي). من غير الـtry ده الاستثناء بيقتل العملية كلها، والتطبيق
+                // بيقفل لوحده.
+                val foreground = try {
+                    startForeground(NOTIFICATION_ID, build(0, 0, 0))
+                    true
+                } catch (t: Throwable) {
+                    UpdateProgress.finish(UpdateProgress.FAILED, "النظام رفض تنزيل التحديث في الخلفية.")
+                    false
+                }
+                if (!foreground) {
+                    finish()
+                    return START_NOT_STICKY
+                }
                 Thread { download(url, expected) }.start()
             }
             ACTION_CANCEL -> {
@@ -387,6 +451,7 @@ class UpdateDownloadService : Service() {
     }
 
     private fun finish() {
+        running = false
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)

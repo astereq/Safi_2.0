@@ -94,7 +94,7 @@ class UpdateService {
     } catch (_) {
       return const UpdateResult(
         UpdateCheckStatus.failed,
-        error: 'تعذّر التحقق من التحديث. اتأكد من النت وجرّب تاني.',
+        error: 'تعذّر التحقق من التحديث. اتأكد من النت.',
       );
     }
   }
@@ -115,6 +115,13 @@ class UpdateService {
     }
   }
 }
+
+/// مرحلة تثبيت التحديث زي ما المستخدم شايفها في الصف.
+///
+/// [permission] معناها إن النسخة نزلت واتأكدنا منها، والناقص بس إذن
+/// «تثبيت تطبيقات غير معروفة». الملف بيفضل مكانه، والرجوع من شاشة السماح
+/// بيكمّل التثبيت من غير تنزيل تاني.
+enum UpdateInstallStage { idle, downloading, permission, ready, failed }
 
 /// تقدّم تنزيل نسخة التحديث زي ما الخدمة الأمامية بتقوله.
 class ApkUpdateState {
@@ -178,6 +185,19 @@ class ApkUpdateDownloader {
       return null;
     } on MissingPluginException {
       return null;
+    }
+  }
+
+  /// بيثبّت النسخة اللي نزلت خلاص، من غير أي تنزيل جديد.
+  ///
+  /// بيرجّع: installing · permission · failed · missing.
+  Future<String?> installCached() async {
+    try {
+      return await _channel.invokeMethod<String>('installCached');
+    } on PlatformException {
+      return 'failed';
+    } on MissingPluginException {
+      return 'failed';
     }
   }
 

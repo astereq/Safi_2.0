@@ -1,0 +1,96 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:safi_app/screens/settings_screen.dart';
+import 'package:safi_app/services/download_options.dart';
+import 'package:safi_app/services/update_service.dart';
+import 'package:safi_app/services/ytdlp_service.dart';
+
+const UpdateInfo _info = UpdateInfo(
+  versionCode: 54,
+  sizeBytes: 66890000,
+  downloadUrl: 'https://example.invalid/app-release.apk',
+);
+
+Widget _settings({
+  required UpdateInstallStage stage,
+  String? installError,
+  bool installing = false,
+  double? progress,
+}) =>
+    MaterialApp(
+      home: Scaffold(
+        body: SettingsScreen(
+          folders: SaveFolders.fallback,
+          wifiOnly: false,
+          defaultQuality: '1080p',
+          concurrency: 2,
+          onConcurrency: (_) {},
+          clipboardDetection: false,
+          onClipboardDetection: (_) {},
+          subtitleChoice: SubtitleChoice.none,
+          onSubtitleChoice: (_) {},
+          onWifiOnly: (_) {},
+          onDefaultQuality: (_) {},
+          onClearHistory: () {},
+          engine: const EngineStatus(ok: true),
+          engineVersion: '2026.12.12',
+          engineUpdatedAt: DateTime(2026, 12, 27),
+          updatingEngine: false,
+          onUpdateEngine: () async {},
+          appVersion: '1.0.0',
+          updateStatus: UpdateCheckStatus.available,
+          updateInfo: _info,
+          updateError: null,
+          installingUpdate: installing,
+          updateProgress: progress,
+          onInstallUpdate: () async {},
+          installStage: stage,
+          installError: installError,
+          onResumeInstall: () async {},
+        ),
+      ),
+    );
+
+void main() {
+  testWidgets('التنزيل بيعرض النسبة وزرار مقفول', (tester) async {
+    await tester.pumpWidget(_settings(
+      stage: UpdateInstallStage.downloading,
+      installing: true,
+      progress: 0.4,
+    ));
+    await tester.pump();
+
+    expect(find.text('بينزل…'), findsOneWidget);
+    expect(find.textContaining('بيتنزّل دلوقتي'), findsOneWidget);
+  });
+
+  testWidgets('الإذن الناقص بيتقال صريح ومعاه زرار للإعدادات', (tester) async {
+    await tester.pumpWidget(_settings(stage: UpdateInstallStage.permission));
+    await tester.pump();
+
+    expect(find.textContaining('محتاج إذن تثبيت التطبيقات'), findsOneWidget);
+    expect(find.text('افتح الإعدادات'), findsOneWidget);
+    expect(find.text('تحديث الآن'), findsNothing);
+  });
+
+  testWidgets('النسخة الجاهزة بتدّي زرار تثبيت', (tester) async {
+    await tester.pumpWidget(_settings(stage: UpdateInstallStage.ready));
+    await tester.pump();
+
+    expect(find.text('النسخة جاهزة للتثبيت.'), findsOneWidget);
+    expect(find.text('تثبيت'), findsOneWidget);
+  });
+
+  testWidgets('الفشل بيقول السبب ويسيب زرار تثبيت للنسخة المحفوظة', (tester) async {
+    await tester.pumpWidget(_settings(
+      stage: UpdateInstallStage.failed,
+      installError: 'أندرويد رفض التثبيت. شيل الحظر من الإعدادات.',
+    ));
+    await tester.pump();
+
+    expect(find.text('أندرويد رفض التثبيت. شيل الحظر من الإعدادات.'), findsOneWidget);
+    expect(find.text('تثبيت'), findsOneWidget);
+    expect(find.text('تحديث الآن'), findsNothing);
+  });
+}

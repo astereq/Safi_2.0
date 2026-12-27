@@ -132,6 +132,7 @@ class YtdlpPlugin(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "probe" -> probe(call, result)
+            "subtitles" -> subtitleLanguages(call, result)
             "download" -> download(call, result)
             "cancel" -> cancel(call.argument<String>("jobId"), result)
             "pause" -> pause(call.argument<String>("jobId"), result)
@@ -170,12 +171,22 @@ class YtdlpPlugin(
     /// أخطاء معناها إن المشكلة في الفيديو نفسه مش في طريقة التنزيل.
     private fun hopeless(message: String?): Boolean {
         val text = message?.lowercase() ?: return false
+        // دول نفس حالات «الفيديو مش متاح» اللي في الواجهة: إعادة المحاولة
+        // عليهم مالهاش معنى. «sign in to confirm» مش منهم: ده تقييد مؤقت من
+        // يوتيوب وبيتحل بمحرك أحدث أو بانتظار، فسايبينه يجرب تاني.
         return listOf(
             "private video",
             "video unavailable",
+            "this video is unavailable",
+            "has been removed",
+            "no longer available",
+            "members-only",
+            "members only",
+            "age-restricted",
+            "age restricted",
             "not available in your country",
             "geo restricted",
-            "sign in to confirm",
+            "geo-restricted",
             "http error 404",
             "is not a valid url",
             "unsupported url",
@@ -244,7 +255,6 @@ class YtdlpPlugin(
             "403: forbidden",
             "sabr",
             "unable to download video data",
-            "signature",
             "older than 90 days",
             "some web client",
             "nsig",
@@ -854,6 +864,82 @@ class YtdlpPlugin(
     }
 
     /**
+     * لغات الترجمة الموجودة فعلًا للرابط ده. بتتنادى وقت ما المستخدم يفتح
+     * اختيار الترجمة بس. المكتبة مابتعرّضش الترجمات في VideoInfo، فبنقرا
+     * JSON المحرك نفسه ونطلّع مفاتيح `subtitles` و`automatic_captions`.
+     */
+    private fun subtitleLanguages(call: MethodCall, result: MethodChannel.Result) {
+        val target = try {
+            UrlValidator.check(call.argument<String>("url"))
+        } catch (error: IllegalArgumentException) {
+            result.error("BAD_URL", error.message, null)
+            return
+        }
+        worker.execute {
+            try {
+                ensureInit()
+                val request = YoutubeDLRequest(target)
+                request.addOption("--skip-download")
+                request.addOption("--dump-json")
+                request.addOption("--no-playlist")
+                val run = YoutubeDL.getInstance().execute(request)
+                val text = run.out.trim()
+                if (text.isEmpty()) {
+                    throw IllegalStateException("مفيش رد من المحرك عن لغات الترجمة.")
+                }
+                val root = JSONObject(text)
+                val found = mutableListOf<Map<String, Any?>>()
+                val seen = mutableSetOf<String>()
+                fun collect(source: JSONObject?, automatic: Boolean) {
+                    if (source == null) return
+                    val keys = source.keys()
+                    while (keys.hasNext()) {
+                        val code = keys.next()
+                        if (code.isNullOrBlank() || !seen.add(code)) continue
+                        val list = source.optJSONArray(code)
+                        val name = list?.optJSONObject(0)?.optString("name").orEmpty()
+                        found.add(
+                            mapOf(
+                                "code" to code,
+                                "name" to name.ifBlank { code },
+                                "auto" to automatic,
+                            )
+                        )
+                    }
+                }
+                collect(root.optJSONObject("subtitles"), false)
+                collect(root.optJSONObject("automatic_captions"), true)
+                // العربي والإنجليزي الأول، وبعدهم الباقي، عشان القايمة تبدأ باللي بيتطلب.
+                val ordered = found.sortedWith(
+                    compareBy(
+                        { priority(it["code"] as String) },
+                        { it["code"] as String },
+                    )
+                )
+                lastProbeReport = "subtitles ok: " + ordered.size
+                mainHandler.post { result.success(ordered) }
+            } catch (error: Throwable) {
+                lastProbeReport = "subtitles FAILED: " + error.javaClass.name + ": " +
+                    (error.message ?: "").take(2000)
+                mainHandler.post {
+                    result.error(
+                        "SUBS_FAILED",
+                        "مش عارف أقرا لغات الترجمة للرابط ده.",
+                        null,
+                    )
+                }
+            }
+        }
+    }
+
+    /// ترتيب اللغات: عربي، إنجليزي، وبعدين أي لغة تانية.
+    private fun priority(code: String): Int = when {
+        code.startsWith("ar") -> 0
+        code.startsWith("en") -> 1
+        else -> 2
+    }
+
+    /**
      * يبني قائمة الجودات اللي الواجهة بتعرضها: فيديو حسب الارتفاع، وصوت ثابت.
      * الأرقام تقديرية لما الموقع مايدّيش حجم الملف.
      */
@@ -1091,6 +1177,11 @@ class YtdlpPlugin(
                     request.addOption("--no-playlist")
                     request.addOption("--newline")
                     request.addOption("--windows-filenames")
+                    // يوتيوب بيقسّم الفيديو لقطع، وyt-dlp بينزّل قطعة واحدة في
+                    // المرة افتراضيًا. أربع قطع متوازية أسرع في العادي، وأكتر
+                    // من كده بيبدأ يضر (سيرفرات بتحدّ الاتصالات، واحتمال
+                    // تقييد أعلى). ٤ هي اللي بنستقر عليها.
+                    request.addOption("--concurrent-fragments", "4")
                     // تكميل: نفس مجلد التنزيل المؤقت، وyt-dlp بيكمّل من آخر
                     // بايت اتكتب بدل ما يعيد من الأول.
                     if (resume) request.addOption("--continue")
@@ -1154,13 +1245,58 @@ class YtdlpPlugin(
                     return request
                 }
 
-                fun runRequest(request: YoutubeDLRequest, label: String) {
+                /// الخطأ ده بسبب الشبكة؟ نفس حالات «مفيش نت» في الواجهة.
+                fun isNetworkError(message: String?): Boolean {
+                    val text = message?.lowercase() ?: return false
+                    return listOf(
+                        "urlopen error",
+                        "name or service not known",
+                        "temporary failure",
+                        "network is unreachable",
+                        "connection reset",
+                        "connection refused",
+                        "unable to download webpage",
+                        "timed out",
+                        "timeout",
+                        "getaddrinfo",
+                        "enotfound",
+                        "errno -2",
+                        "errno -3",
+                        "ssl",
+                        "handshake",
+                    ).any { text.contains(it) }
+                }
+
+                /// بيستنى رجوع الشبكة، لحد ٣٠ دقيقة.
+                ///
+                /// السبب: انقطاع النت في نص تنزيل مش فشل، هو وقفة. بنقول
+                /// للواجهة «مستني الشبكة» ونفضل ناسيين، وأول ما ترجع بنكمّل
+                /// نفس الطلب في نفس المجلد بـ--continue.
+                fun waitForNetwork(): Boolean {
+                    if (networkProblem(false) == null) return true
+                    lastStage = "waiting network"
+                    emit(mapOf("jobId" to jobId, "status" to "waitingNetwork"))
+                    val deadline = System.currentTimeMillis() + 30L * 60L * 1000L
+                    while (System.currentTimeMillis() < deadline) {
+                        if (stoppedJobs[jobId] != null) return false
+                        try {
+                            Thread.sleep(3_000)
+                        } catch (t: InterruptedException) {
+                            return false
+                        }
+                        if (networkProblem(false) == null) return true
+                    }
+                    return false
+                }
+
+                fun runRequest(request: YoutubeDLRequest, label: String, retried: Boolean = false) {
                     note("=== $label ===")
                     note("args (ours): " + request.buildCommand().joinToString(" "))
                     // Function3: (progress: Float, etaInSeconds: Long, line: String).
                     var lastNotified = -1
                     var mergeNotified = false
-                    val response = YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, line ->
+                    val response = try {
+                    YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, line ->
                         if (line.isNotBlank()) note("engine> " + line)
                         // الدمج بيحصل بعد التنزيل، والنسبة بتقف عند ١٠٠٪.
                         // بنقول للواجهة إنه بيدمج بدل ما تبان واقفة.
@@ -1185,6 +1321,24 @@ class YtdlpPlugin(
                             lastNotified = percent
                             DownloadService.update(context, jobId, percent, etaInSeconds)
                         }
+                    }
+                    } catch (t: Throwable) {
+                        if (stoppedJobs[jobId] != null) throw t
+                        if (!retried && isNetworkError(t.message)) {
+                            if (waitForNetwork()) {
+                                note("network is back: continuing " + label)
+                                // --continue بيكمّل من آخر بايت اتكتب، فمفيش
+                                // إعادة تنزيل من الأول.
+                                request.addOption("--continue")
+                                emit(mapOf("jobId" to jobId, "status" to "downloading"))
+                                runRequest(request, label + " (after network)", retried = true)
+                                return
+                            }
+                            // الشبكة مارجعتش في الـ٣٠ دقيقة: بنسيب الملف الناقص
+                            // مكانه، فأي محاولة يدوية بعد كده تكمّل منه.
+                            keepStaging = true
+                        }
+                        throw t
                     }
                     // الأمر الكامل زي ما اتنفّذ فعلًا: المكتبة بتضيف خياراتها
                     // (--js-runtimes و--ffmpeg-location) بعد خياراتنا.

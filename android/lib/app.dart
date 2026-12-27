@@ -133,7 +133,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// شاشة تثبيت أندرويد بقت على وشك تظهر (أو ظهرت): بنسيب سطر فحص جوجل
   /// ظاهر للمستخدم لحد ما يرجع للتطبيق أو التحديث يخلص.
-  bool _installerPending = false;
+  /// فيه تثبيت مستني المستخدم (إذن أو شاشة أندرويد)؟
+  bool get _installerPending =>
+      _installStage == UpdateInstallStage.ready || _installStage == UpdateInstallStage.permission;
+
+  /// مرحلة تثبيت التحديث: تنزيل، إذن ناقص، جاهز، أو وقف.
+  UpdateInstallStage _installStage = UpdateInstallStage.idle;
+  String? _installError;
 
   @override
   void initState() {
@@ -414,7 +420,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
     var autoRetry = false;
     setState(() {
-      if (status == 'downloading') item.retrying = false;
+      if (status == 'downloading') {
+        item.retrying = false;
+        item.waitingNetwork = false;
+      }
+      if (status == 'waitingNetwork') item.waitingNetwork = true;
       item.percent = (event['percent'] as num?)?.toDouble() ?? item.percent;
       item.speedBytesPerSecond = (event['speed'] as num?)?.toDouble();
       item.etaSeconds = (event['eta'] as num?)?.toInt();
@@ -423,6 +433,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         item.merging = false;
         item.updatingEngine = false;
         item.retrying = false;
+        item.waitingNetwork = false;
         item.lowerQuality = event['lowerQuality'] == true;
         item.percent = 100;
         final files = event['files'];
@@ -443,6 +454,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       } else if (status == 'error') {
         item.updatingEngine = false;
         item.merging = false;
+        item.waitingNetwork = false;
         item.message = event['message'] as String?;
         // فشل مالهوش حالة حقيقية نقولها (زي 403 من يوتيوب، أو صلاحية ناقصة):
         // بنعيد المحاولة في الخلفية مرتين قبل ما الصف يفضل محايد. مفيش أي
@@ -541,6 +553,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         folder: _folder,
         folders: _folders,
         subtitleChoice: _subtitleChoice,
+        url: items.first.url,
         onStart: (option, extras) => _enqueuePlaylist(items, option, extras),
       );
     } on YtdlpUnavailable catch (error) {
@@ -642,6 +655,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         media: media,
         folder: _folder,
         folders: _folders,
+        url: items.first.url,
         onStart: (option, extras) async {
           final rows = await _enqueuePlaylist(items, option, extras, switchTab: false);
           created = rows;
@@ -977,7 +991,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   void _setUrl(String url) => _lastUrl = url;
 
-  /// نفس السناك بار، بس معاه زرار «جرّب تاني» بيعيد تنزيل التحديث.
+  /// نفس السناك بار، بس معاه زرار «إعادة المحاولة» بيكمّل تثبيت النسخة
+  /// اللي نزلت خلاص، مش بينزّلها تاني.
   void _snackRetry(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -989,9 +1004,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           behavior: SnackBarBehavior.floating,
           duration: const Duration(seconds: 10),
           action: SnackBarAction(
-            label: 'جرّب تاني',
+            label: 'إعادة المحاولة',
             textColor: SafiColors.gold,
-            onPressed: _installUpdate,
+            onPressed: _resumeInstall,
           ),
         ),
       );
@@ -1035,6 +1050,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       folder: _folder,
       folders: _folders,
       preferAudio: preferAudio,
+      url: _lastUrl,
       onStart: _startDownload,
     );
   }
@@ -1158,23 +1174,35 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// التنزيل نفسه في خدمة أندرويد أمامية (عشان يكمّل لو المستخدم خرج من
   /// التطبيق، وبإشعار فيه النسبة). هنا بنسأل عن الحالة كل نص ثانية ونعرض
   /// النسبة في شاشة الإعدادات، ولما الخدمة تخلص بنكمّل بنفس رسائل زمان.
+  ///
+  /// قاعدة واحدة بتمنع التكرار اللي كان بيحصل: الطلب بيتجاهل لو فيه تنزيل
+  /// شغّال، والخدمة نفسها بتبدأ من الملف المنزّل لو كان موجود ومطابق بدل ما
+  /// تنزّله تاني.
   Future<void> _installUpdate() async {
     final info = _updateInfo;
-    if (info == null || _installingUpdate) return;
+    if (info == null || _installStage == UpdateInstallStage.downloading) return;
+    setState(() {
+      _installStage = UpdateInstallStage.downloading;
+      _installError = null;
+      _installingUpdate = true;
+      _updateProgress = 0;
+    });
     final started = await _updateDownloader.start(
       info.downloadUrl,
       expectedBytes: info.sizeBytes,
     );
     if (!mounted) return;
     if (!started) {
-      _snack('مش قادر أبدأ تنزيل التحديث. جرّب من صفحة التحميل.');
+      setState(() {
+        _installStage = UpdateInstallStage.failed;
+        _installingUpdate = false;
+        _updateProgress = null;
+        _installError = 'مقدرتش أبدأ تنزيل التحديث.';
+      });
       return;
     }
-    setState(() {
-      _installingUpdate = true;
-      _updateProgress = 0;
-    });
     _updatePoll?.cancel();
+    var idlePolls = 0;
     _updatePoll = Timer.periodic(const Duration(milliseconds: 500), (timer) async {
       final state = await _updateDownloader.state();
       if (!mounted) {
@@ -1183,35 +1211,87 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       }
       if (state == null) return;
       if (state.running) {
+        idlePolls = 0;
         setState(() => _updateProgress = state.fraction);
         return;
       }
-      if (!state.finished) return;
+      if (state.phase == 'idle') {
+        // الخدمة مابدأتش: بنستنى ٣ ثواني، وبعدها بنقول إنها مبدأتش بدل ما
+        // الصف يفضل بيفحص للأبد من غير أي نتيجة.
+        idlePolls++;
+        if (idlePolls < 6) return;
+      } else if (!state.finished) {
+        return;
+      }
       timer.cancel();
       _updatePoll = null;
-      setState(() {
-        _installingUpdate = false;
-        _updateProgress = null;
-      });
-      switch (state.phase) {
+      _applyInstallState(state);
+    });
+  }
+
+  /// بيحوّل حالة الخدمة لمرحلة في الصف، وبيقول للمستخدم حاجة واحدة واضحة.
+  void _applyInstallState(ApkUpdateState? state) {
+    final phase = state?.phase ?? 'idle';
+    setState(() {
+      _installingUpdate = false;
+      _updateProgress = null;
+      switch (phase) {
         case 'installing':
-          setState(() => _installerPending = true);
-          _snack('التثبيت شغّال. لو ظهرت شاشة من أندرويد دوس «تثبيت».');
+          _installStage = UpdateInstallStage.ready;
+          _installError = 'النسخة جاهزة. كمّل التثبيت من شاشة أندرويد.';
         case 'permission':
-          setState(() => _installerPending = true);
-          // النظام بيفتح شاشة السماح بنفسه، والتثبيت بيكمّل أول ما نرجع.
-          _snack('اسمح لـ Safi بتثبيت التطبيقات، والتثبيت هيكمّل لوحده أول ما ترجع.');
+          _installStage = UpdateInstallStage.permission;
+          _installError = null;
         case 'done':
-          setState(() => _installerPending = false);
-          _snack('التحديث جاهز.');
+          _installStage = UpdateInstallStage.idle;
+          _installError = null;
         default:
-          // رسالة عربية واضحة ومعاها زرار محاولة تانية، بدل نص أندرويد الخام
-          // («الحزمة غير صالحة») اللي مابيقولش أي حاجة للمستخدم.
-          _snackRetry(
-            state.error ?? 'النسخة اللي نزلت مش كاملة. جرّب تنزّلها تاني.',
-          );
+          _installStage = UpdateInstallStage.failed;
+          _installError = state?.error ?? 'النسخة اللي نزلت مش كاملة.';
       }
     });
+    switch (phase) {
+      case 'done':
+        _snack('التحديث جاهز.');
+      case 'permission':
+        _snack('التطبيق محتاج إذن تثبيت التطبيقات.');
+      case 'installing':
+        break;
+      default:
+        _snackRetry(_installError ?? 'التثبيت وقف.');
+    }
+  }
+
+  /// بيكمّل تثبيت النسخة اللي نزلت خلاص، من غير أي تنزيل جديد.
+  ///
+  /// ده اللي بيتنادى لما يرجع من شاشة السماح، ولما يدوس «تثبيت» في الصف.
+  Future<void> _resumeInstall() async {
+    final status = await _updateDownloader.installCached();
+    if (!mounted) return;
+    switch (status) {
+      case 'installing':
+        setState(() {
+          _installStage = UpdateInstallStage.ready;
+          _installError = 'النسخة جاهزة. كمّل التثبيت من شاشة أندرويد.';
+        });
+        _snack('التثبيت شغّال. كمّل من شاشة أندرويد.');
+      case 'permission':
+        setState(() {
+          _installStage = UpdateInstallStage.permission;
+          _installError = null;
+        });
+        _snack('التطبيق محتاج إذن تثبيت التطبيقات. سمّح من الشاشة اللي فتحت.');
+      case 'missing':
+        // الملف مش موجود (اتمسح من كاش النظام مثلًا): هنا بس بننزّل من جديد.
+        _snack('النسخة مش موجودة، هنزّلها من جديد.');
+        await _installUpdate();
+      default:
+        setState(() {
+          _installStage = UpdateInstallStage.failed;
+          _installError = 'مقدرتش أفتح شاشة التثبيت.';
+        });
+        _snackRetry('مقدرتش أفتح شاشة التثبيت.');
+    }
   }
 
   void _clearHistory() {
@@ -1344,6 +1424,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 updateProgress: _updateProgress,
                 installerPending: _installerPending,
                 onInstallUpdate: _installUpdate,
+                installStage: _installStage,
+                installError: _installError,
+                onResumeInstall: _resumeInstall,
                 onOpenAdmin: _openAdmin,
                 engineVersion: _engineVersion,
                 engineUpdatedAt: _engineUpdatedAt,

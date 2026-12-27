@@ -26,6 +26,21 @@ List<DownloadOption> subtitleOptions(SubtitleChoice choice, {bool embed = false}
   ];
 }
 
+/// فلاجز الترجمة للغة بعينها اللي المحرك قال إنها موجودة.
+///
+/// `--write-auto-subs` جوّاها كمان: فيه لغات مالهاش ملف منشور وبس نسخة
+/// تلقائية، ومن غير الفلاج ده الطلب بيرجع من غير ترجمة من غير ما يقول.
+List<DownloadOption> subtitleOptionsForCode(String code, {bool embed = false}) {
+  final clean = code.trim();
+  if (clean.isEmpty) return const <DownloadOption>[];
+  return <DownloadOption>[
+    const DownloadOption('--write-subs'),
+    const DownloadOption('--write-auto-subs'),
+    DownloadOption('--sub-langs', clean),
+    if (embed) const DownloadOption('--embed-subs'),
+  ];
+}
+
 /// اللغات اللي بنطلبها من المحرك، بصيغة `--sub-langs`.
 String subtitleLangs(SubtitleChoice choice) => switch (choice) {
       SubtitleChoice.arabic => 'ar.*',

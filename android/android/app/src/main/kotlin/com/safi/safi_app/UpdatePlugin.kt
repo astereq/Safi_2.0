@@ -36,6 +36,8 @@ class UpdatePlugin(private val context: Context, messenger: BinaryMessenger) {
                     UpdateCheckJob.schedule(context)
                     result.success(true)
                 }
+                // تثبيت النسخة المنزّلة من غير أي تنزيل جديد.
+                "installCached" -> result.success(UpdateDownloadService.installCached(context))
                 // تثبيت نسخة نزلت بالفعل (زرار «تثبيت» بعد ما التنزيل يخلص).
                 "install" -> {
                     val path = call.argument<String>("path")

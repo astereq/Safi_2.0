@@ -122,6 +122,26 @@ class YtdlpService {
     }
   }
 
+  /// لغات الترجمة الموجودة فعلًا للرابط ده. بتتنادى وقت ما المستخدم يفتح
+  /// اختيار الترجمة بس، مش مع كل فحص، عشان الفحص يفضل سريع.
+  Future<List<SubtitleLanguage>> subtitleLanguages(String url) async {
+    try {
+      final raw = await _channel.invokeListMethod<dynamic>('subtitles', {'url': url});
+      if (raw == null) {
+        throw const YtdlpUnavailable('مفيش رد من المحرك عن لغات الترجمة.');
+      }
+      return raw
+          .whereType<Map>()
+          .map((entry) => SubtitleLanguage.fromMap(Map<String, dynamic>.from(entry)))
+          .where((lang) => lang.code.isNotEmpty)
+          .toList();
+    } on MissingPluginException {
+      throw const YtdlpUnavailable('المحرك غير موصول في هذا البناء.');
+    } on PlatformException catch (error) {
+      throw YtdlpUnavailable(error.message ?? 'مش عارف أقرا لغات الترجمة للرابط ده.');
+    }
+  }
+
   Future<String> startDownload({
     required String url,
     required FormatOption option,

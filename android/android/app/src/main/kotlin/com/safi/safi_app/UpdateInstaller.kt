@@ -36,6 +36,9 @@ object UpdateInstaller {
      */
     fun install(context: Context, path: String): String {
         if (!InstallGate.canInstall(context)) {
+            // بنسجّل المسار قبل ما نفتح شاشة السماح: أول ما يرجع، التثبيت
+            // بيكمّل من نفس الملف بدل ما ينزّل النسخة كلها تاني.
+            InstallGate.remember(path)
             return if (InstallGate.openSettings(context)) "permission" else "failed"
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && commitSilently(context, path)) {

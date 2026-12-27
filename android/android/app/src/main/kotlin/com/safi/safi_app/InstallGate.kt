@@ -83,6 +83,14 @@ object InstallGate {
     /// هل فيه نسخة مستنية إذن؟
     fun hasPending(): Boolean = pendingPath != null
 
+    /// بيسجّل مسار النسخة اللي مستنية إذن المستخدم.
+    ///
+    /// لازم بيتنادى في كل مكان بيفتح شاشة السماح، وإلا الرجوع من الشاشة
+    /// مالوش أي معنى: التطبيق بيفضل شايف «تحديث متاح» وبيعيد التنزيل من الأول.
+    fun remember(path: String) {
+        pendingPath = path
+    }
+
     /// بيفتح شاشة تثبيت النظام للملف المحفوظ.
     fun launch(context: Context, path: String): Boolean {
         val intent = intent(context, path) ?: return false

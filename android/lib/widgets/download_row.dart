@@ -386,6 +386,9 @@ class DownloadRow extends StatelessWidget {
       case DownloadPhase.paused:
         return 'متوقف عند ${item.percent.toStringAsFixed(0)}%، والتكميل بيكمّل من نفس النقطة.';
       case DownloadPhase.running:
+        // النت قطع: الصف بيفضل شغّال ومستني، مش فاشل. المحرك بيكمّل من نفس
+        // النقطة أول ما الشبكة ترجع.
+        if (item.waitingNetwork) return 'مستني الشبكة…';
         if (item.updatingEngine) return 'المحرك قديم — بحدّثه وأحاول تاني…';
         if (item.merging) return 'بيدمج الصورة والصوت…';
         final parts = <String>[

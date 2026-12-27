@@ -40,6 +40,12 @@ object UrlValidator {
         if (isLocalOrPrivateHost(host)) {
             return "الرابط بيشاور على شبكة محلية أو على الجهاز نفسه، وده مش مسموح."
         }
+        // قايمة المواقع المرفوضة كانت موجودة في BlockedSources من غير ما حد
+        // يستخدمها: الديسكتوب بيحجبها وأندرويد ماكانش بيحجب حاجة. الفحص هنا
+        // عشان التلات منصات يبقوا بنفس القواعد.
+        if (BlockedSources.isBlockedHost(host.lowercase())) {
+            return BlockedSources.REFUSAL_MESSAGE
+        }
         return null
     }
 

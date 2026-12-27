@@ -160,5 +160,5 @@ String? botChallengeMessage(String? raw) {
       text.contains('sign in to confirm') ||
       text.contains('cookies');
   if (!looksLikeBot) return null;
-  return 'يوتيوب طلب تأكيد إنك مش بوت. استنى شوية وجرّب تاني، ولو VPN شغّال اقفله، وحدّث المحرك من الإعدادات لو المشكلة فضلت.';
+  return 'يوتيوب طلب تأكيد إنك مش بوت. استنى شوية وافتح الرابط تاني، ولو VPN شغّال اقفله، وحدّث المحرك من الإعدادات لو المشكلة فضلت.';
 }

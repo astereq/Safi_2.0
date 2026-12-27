@@ -48,6 +48,27 @@ class MediaInfo {
   final bool isDemo;
 }
 
+/// لغة ترجمة موجودة فعلًا للرابط ده، زي ما المحرك رجّعها.
+class SubtitleLanguage {
+  const SubtitleLanguage({required this.code, required this.name, this.auto = false});
+
+  final String code;
+  final String name;
+  final bool auto;
+
+  String get label => auto ? '$name · تلقائي' : name;
+
+  factory SubtitleLanguage.fromMap(Map<String, dynamic> map) {
+    final code = (map['code'] ?? '').toString();
+    final name = (map['name'] ?? '').toString();
+    return SubtitleLanguage(
+      code: code,
+      name: name.isEmpty ? code : name,
+      auto: map['auto'] == true,
+    );
+  }
+}
+
 /// حالة التنزيل. `queued` و`paused` اتضافوا مع الطابور، والقراءة من السجل
 /// القديم بتشتغل عادي لأن الأسماء القديمة لسه موجودة زي ما هي.
 enum DownloadPhase { queued, running, paused, done, failed, cancelled }
@@ -126,6 +147,9 @@ class DownloadItem {
 
   /// الصف بيعيد المحاولة لوحده دلوقتي.
   bool retrying = false;
+
+  /// النت قطع والتنزيل مستني رجوعه (المحرك بيكمّل من نفس النقطة).
+  bool waitingNetwork = false;
 
   /// نزل ملف واحد جاهز بدل الدمج، يعني جودة أقل من اللي اتطلبت.
   bool lowerQuality = false;

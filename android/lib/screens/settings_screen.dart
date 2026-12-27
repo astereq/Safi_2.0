@@ -30,6 +30,9 @@ class SettingsScreen extends StatelessWidget {
     required this.updatingEngine,
     required this.onUpdateEngine,
     this.onOpenAdmin,
+    this.installStage = UpdateInstallStage.idle,
+    this.installError,
+    this.onResumeInstall,
     required this.appVersion,
     this.updateFocusToken = 0,
     required this.updateStatus,
@@ -61,6 +64,15 @@ class SettingsScreen extends StatelessWidget {
 
   /// بتتنادى بعد سبع دوسات على سطر الإصدار، وبعدها التأكيد بقفل الشاشة.
   final VoidCallback? onOpenAdmin;
+
+  /// مرحلة تثبيت التحديث زي ما هي في app.dart.
+  final UpdateInstallStage installStage;
+
+  /// آخر سبب وقف التثبيت، بالعربي.
+  final String? installError;
+
+  /// بيكمّل تثبيت النسخة اللي نزلت من غير تنزيل جديد.
+  final Future<void> Function()? onResumeInstall;
   final String appVersion;
 
   /// بيتغيّر كل مرة المستخدم يدوس على كارت التحديث في الرئيسية: بننزل لصف
@@ -195,47 +207,6 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
-  void _pickSubtitle(BuildContext context) {
-    const options = SubtitleChoice.values;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFF141615),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(18, 16, 18, 8),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  'ترجمة الفيديو',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-                ),
-              ),
-            ),
-            for (final option in options)
-              ListTile(
-                title: Text(option.label, style: const TextStyle(fontSize: 13)),
-                trailing: option == subtitleChoice
-                    ? const Icon(Icons.check, size: 18, color: SafiColors.gold)
-                    : null,
-                onTap: () {
-                  onSubtitleChoice(option);
-                  Navigator.of(sheetContext).pop();
-                },
-              ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-  }
-
   void _confirmClear(BuildContext context) {
     showDialog<void>(
       context: context,
@@ -304,11 +275,6 @@ class SettingsScreen extends StatelessWidget {
               value: '$concurrency',
               onTap: () => _pickConcurrency(context),
             ),
-            _ValueRow(
-              label: 'ترجمة الفيديو',
-              value: subtitleChoice == SubtitleChoice.none ? 'بدون' : subtitleChoice.label,
-              onTap: () => _pickSubtitle(context),
-            ),
             _SwitchRow(label: 'تنزيل على Wi-Fi فقط', value: wifiOnly, onChanged: onWifiOnly),
             _SwitchRow(
               label: 'كشف الروابط في الحافظة',
@@ -360,6 +326,9 @@ class SettingsScreen extends StatelessWidget {
                 installerPending: installerPending,
                 onInstall: onInstallUpdate,
                 onVersionTap: onOpenAdmin,
+                installStage: installStage,
+                installError: installError,
+                onResumeInstall: onResumeInstall,
               ),
             ),
             // نقطة التواصل: صف واحد هادي، وبيفتح شيت فيه واتساب وتيليجرام.
@@ -528,6 +497,9 @@ class _UpdateRow extends StatelessWidget {
     this.installerPending = false,
     required this.onInstall,
     this.onVersionTap,
+    this.installStage = UpdateInstallStage.idle,
+    this.installError,
+    this.onResumeInstall,
   });
 
   final String appVersion;
@@ -541,6 +513,27 @@ class _UpdateRow extends StatelessWidget {
 
   /// سبع دوسات على سطر الإصدار بتفتح باب صفحة الأدمن (بعد تأكيد قفل الشاشة).
   final VoidCallback? onVersionTap;
+
+  /// المرحلة اللي التثبيت واقف عندها دلوقتي.
+  final UpdateInstallStage installStage;
+  final String? installError;
+  final Future<void> Function()? onResumeInstall;
+
+  /// جملة واحدة بتقول المرحلة الحالية.
+  String _stageLine() {
+    switch (installStage) {
+      case UpdateInstallStage.downloading:
+        return 'بيتنزّل دلوقتي. التنزيل بيكمّل لو خرجت من التطبيق.';
+      case UpdateInstallStage.permission:
+        return 'التطبيق محتاج إذن تثبيت التطبيقات. النسخة نزلت وجاهزة، والسماح بيكمّلها.';
+      case UpdateInstallStage.ready:
+        return 'النسخة جاهزة للتثبيت.';
+      case UpdateInstallStage.failed:
+        return installError ?? 'التثبيت وقف. النسخة اللي نزلت محفوظة.';
+      case UpdateInstallStage.idle:
+        return 'دوسة واحدة: بينزّل ويبدأ التثبيت لوحده.';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -635,15 +628,40 @@ class _UpdateRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                   ],
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 7),
+                  // سطر واحد بيقول المرحلة الحقيقية: نزّل، محتاج إذن، جاهز،
+                  // أو وقف وليه. مفيش رجوع صامت لحالة «تحديث متاح».
+                  //
+                  // الملاحظات بتاخد خلفية داكنة جوه الكارت الذهبي، وإلا الأحمر
+                  // والأخضر على الذهبي مالهمش تباين يتقرا.
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 7),
+                    padding: installStage == UpdateInstallStage.idle
+                        ? EdgeInsets.zero
+                        : const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                    decoration: installStage == UpdateInstallStage.idle
+                        ? null
+                        : BoxDecoration(
+                            color: const Color(0x3D000000),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                     child: Text(
-                      'دوسة واحدة: بينزّل ويبدأ التثبيت لوحده.',
-                      style: TextStyle(fontSize: 10, color: SafiColors.muted),
+                      _stageLine(),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        height: 1.6,
+                        fontWeight: installStage == UpdateInstallStage.idle
+                            ? FontWeight.w400
+                            : FontWeight.w700,
+                        color: switch (installStage) {
+                          UpdateInstallStage.failed => const Color(0xFFFFB4B4),
+                          UpdateInstallStage.ready => SafiColors.green,
+                          UpdateInstallStage.permission => const Color(0xFFFFE1A8),
+                          _ => SafiColors.muted,
+                        },
+                      ),
                     ),
                   ),
-                  // سطر واحد وقت التنزيل والتثبيت بس: جوجل ممكن تسأل سؤال
-                  // فحص، والجواب الصح إنه يكمل من غير فحص.
                   if (installing || installerPending)
                     const Padding(
                       padding: EdgeInsets.only(bottom: 7),
@@ -655,14 +673,29 @@ class _UpdateRow extends StatelessWidget {
                   SizedBox(
                     height: 34,
                     child: FilledButton(
-                      onPressed: installing ? null : () => onInstall(),
+                      onPressed: installing
+                          ? null
+                          : switch (installStage) {
+                              UpdateInstallStage.permission ||
+                              UpdateInstallStage.ready ||
+                              UpdateInstallStage.failed =>
+                                () => (onResumeInstall ?? onInstall)(),
+                              _ => () => onInstall(),
+                            },
                       style: FilledButton.styleFrom(
                         backgroundColor: SafiColors.gold,
                         foregroundColor: Colors.black,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
                       ),
                       child: Text(
-                        installing ? 'بينزل…' : 'تحديث الآن',
+                        installing
+                            ? 'بينزل…'
+                            : switch (installStage) {
+                                UpdateInstallStage.permission => 'افتح الإعدادات',
+                                UpdateInstallStage.ready => 'تثبيت',
+                                UpdateInstallStage.failed => 'تثبيت',
+                                _ => 'تحديث الآن',
+                              },
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                       ),
                     ),
