@@ -30,6 +30,8 @@ class HomeScreen extends StatelessWidget {
     required this.onOpenSite,
     required this.onAudioMode,
     required this.onMore,
+    this.updateAvailable = false,
+    this.onOpenSettings,
     required this.onSearch,
     required this.searching,
     required this.searchResults,
@@ -58,6 +60,10 @@ class HomeScreen extends StatelessWidget {
   final bool searching;
   final List<SearchResult> searchResults;
   final ValueChanged<SearchResult> onPickResult;
+
+  /// فيه تحديث فعلي للتطبيق؟ الكارت بيظهر بس لما تكون القيمة دي true.
+  final bool updateAvailable;
+  final VoidCallback? onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -96,6 +102,8 @@ class HomeScreen extends StatelessWidget {
               onMore: onMore,
             ),
             const SizedBox(height: 16),
+            if (updateAvailable)
+              _UpdateCard(onOpen: onOpenSettings),
             SearchField(
               onSubmitted: onFetch,
               onChanged: onUrlChanged,
@@ -154,6 +162,76 @@ class HomeScreen extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// كارت التحديث: بيظهر في الرئيسية بس لما يكون فيه تحديث فعلي، وبيفتح
+/// الإعدادات على طول. مفيش جوّه لينك ولا زرار تحميل.
+class _UpdateCard extends StatelessWidget {
+  const _UpdateCard({this.onOpen});
+
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+      child: InkWell(
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(SafiRadius.card),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(13, 10, 8, 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(SafiRadius.card),
+            gradient: LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [
+                SafiColors.gold.withValues(alpha: 0.15),
+                Colors.white.withValues(alpha: 0.03),
+              ],
+            ),
+            border: Border.all(color: SafiColors.gold.withValues(alpha: 0.30)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: SafiColors.gold.withValues(alpha: 0.16),
+                ),
+                child: const Icon(Icons.arrow_circle_up_rounded,
+                    size: 15, color: SafiColors.gold),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'تحديث جديد لصافي',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: SafiColors.text,
+                      ),
+                    ),
+                    SizedBox(height: 1),
+                    Text(
+                      'نزّله من الإعدادات',
+                      style: TextStyle(fontSize: 10.5, color: SafiColors.muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

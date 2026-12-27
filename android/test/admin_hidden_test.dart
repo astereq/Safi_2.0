@@ -41,7 +41,6 @@ SettingsScreen _settings() => SettingsScreen(
       updateInfo: null,
       updateError: null,
       installingUpdate: false,
-      onCheckUpdate: () async {},
       onInstallUpdate: () async {},
     );
 

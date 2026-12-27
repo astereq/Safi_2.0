@@ -26,12 +26,12 @@ class SettingsScreen extends StatelessWidget {
     required this.updatingEngine,
     required this.onUpdateEngine,
     required this.appVersion,
+    this.updateFocusToken = 0,
     required this.updateStatus,
     required this.updateInfo,
     required this.updateError,
     required this.installingUpdate,
     this.updateProgress,
-    required this.onCheckUpdate,
     required this.onInstallUpdate,
   });
 
@@ -51,13 +51,16 @@ class SettingsScreen extends StatelessWidget {
   final bool updatingEngine;
   final Future<void> Function() onUpdateEngine;
   final String appVersion;
+
+  /// بيتغيّر كل مرة المستخدم يدوس على كارت التحديث في الرئيسية: بننزل لصف
+  /// التحديث ونعمل عليه لمحة ذهبية خفيفة بتطفى لوحدها.
+  final int updateFocusToken;
   final UpdateCheckStatus updateStatus;
   final UpdateInfo? updateInfo;
   final String? updateError;
   final bool installingUpdate;
   /// نسبة تنزيل التحديث (٠ لـ١) لما يكون شغّال.
   final double? updateProgress;
-  final Future<void> Function() onCheckUpdate;
   final Future<void> Function() onInstallUpdate;
 
   void _showFolder(BuildContext context) {
@@ -285,15 +288,17 @@ class SettingsScreen extends StatelessWidget {
               busy: updatingEngine,
               onUpdate: onUpdateEngine,
             ),
-            _UpdateRow(
-              appVersion: appVersion,
-              status: updateStatus,
-              info: updateInfo,
-              error: updateError,
-              installing: installingUpdate,
-              progress: updateProgress,
-              onCheck: onCheckUpdate,
-              onInstall: onInstallUpdate,
+            _UpdateSpotlight(
+              token: updateFocusToken,
+              child: _UpdateRow(
+                appVersion: appVersion,
+                status: updateStatus,
+                info: updateInfo,
+                error: updateError,
+                installing: installingUpdate,
+                progress: updateProgress,
+                  onInstall: onInstallUpdate,
+              ),
             ),
           ],
         ),
@@ -374,6 +379,70 @@ class _ValueRow extends StatelessWidget {
   }
 }
 
+/// بتنزل لصف التحديث وتعمل عليه لمحة ذهبية خفيفة بتطفى لوحدها، لما
+/// المستخدم يدوس على كارت التحديث في الرئيسية.
+class _UpdateSpotlight extends StatefulWidget {
+  const _UpdateSpotlight({required this.token, required this.child});
+
+  final int token;
+  final Widget child;
+
+  @override
+  State<_UpdateSpotlight> createState() => _UpdateSpotlightState();
+}
+
+class _UpdateSpotlightState extends State<_UpdateSpotlight> {
+  bool _lit = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.token > 0) {
+      // بعد أول إطار، عشان الصف يكون اترسم والـScrollable جاهز.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _run());
+    }
+  }
+
+  @override
+  void didUpdateWidget(_UpdateSpotlight oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.token != oldWidget.token) _run();
+  }
+
+  Future<void> _run() async {
+    if (!mounted) return;
+    setState(() => _lit = true);
+    await Scrollable.ensureVisible(
+      context,
+      alignment: 0.5,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+    );
+    if (!mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    if (!mounted) return;
+    setState(() => _lit = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 650),
+      curve: Curves.easeOut,
+      decoration: BoxDecoration(
+        color: SafiColors.gold.withValues(alpha: _lit ? 0.12 : 0.0),
+        border: Border(
+          right: BorderSide(
+            color: SafiColors.gold.withValues(alpha: _lit ? 0.75 : 0.0),
+            width: 2.5,
+          ),
+        ),
+      ),
+      child: widget.child,
+    );
+  }
+}
+
 /// صف تحديث التطبيق نفسه.
 ///
 /// أربع حالات واضحة: لسه مافيش فحص، بيفحص، محدّث، أو فيه إصدار جديد بالحجم
@@ -386,7 +455,6 @@ class _UpdateRow extends StatelessWidget {
     required this.error,
     required this.installing,
     required this.progress,
-    required this.onCheck,
     required this.onInstall,
   });
 
@@ -396,7 +464,6 @@ class _UpdateRow extends StatelessWidget {
   final String? error;
   final bool installing;
   final double? progress;
-  final Future<void> Function() onCheck;
   final Future<void> Function() onInstall;
 
   @override
@@ -413,24 +480,14 @@ class _UpdateRow extends StatelessWidget {
           Row(
             children: [
               const Expanded(child: Text('تحديث التطبيق', style: TextStyle(fontSize: 12.5))),
+              // مفيش زرار «تحقق» هنا: الفحص بيحصل لوحده عند فتح التطبيق،
+              // والكارت في الرئيسية هو المدخل للتحديث. السبنر بيبان وقت
+              // الفحص التلقائي بس.
               if (checking)
                 const SizedBox(
                   width: 16,
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2, color: SafiColors.gold),
-                )
-              else
-                TextButton(
-                  onPressed: () => onCheck(),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    minimumSize: const Size(0, 32),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Text(
-                    status == UpdateCheckStatus.idle ? 'تحقق' : 'تحقق تاني',
-                    style: const TextStyle(fontSize: 12, color: SafiColors.gold, fontWeight: FontWeight.w700),
-                  ),
                 ),
             ],
           ),

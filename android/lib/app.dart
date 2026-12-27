@@ -87,6 +87,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// صفحة الترحيب: أول تشغيل بس، مرة واحدة في العمر، ومن غير تمويه قبلها.
   bool _welcomePending = false;
+
+  /// رقم بيزيد مع كل دوسة على كارت التحديث، عشان شاشة الإعدادات تعرف
+  /// تنزل لصف التحديث كل مرة (مش أول مرة بس).
+  int _updateFocusToken = 0;
   bool _searching = false;
   List<SearchResult> _searchResults = <SearchResult>[];
   String? _engineVersion;
@@ -117,6 +121,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // ما بيكسرش التطبيق.
     _service.engineCheck().then((status) {
       if (mounted) setState(() => _engine = status);
+    });
+
+    // فحص التحديث مرة واحدة عند فتح التطبيق، بنفس الفحص اللي في الإعدادات
+    // (نفس الخدمة ونفس الطلب، مش فحص جديد)، عشان كارت التحديث في الرئيسية
+    // يظهر لوحده من غير ما المستخدم يدوس «تحقق».
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _checkForUpdate();
     });
   }
 
@@ -994,6 +1005,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 onOpenSite: _openSite,
                 onAudioMode: () => _openQualitySheet(preferAudio: true),
                 onMore: () => setState(() => _tab = 2),
+                updateAvailable: _updateStatus == UpdateCheckStatus.available &&
+                    _updateInfo != null,
+                onOpenSettings: () => setState(() {
+                  _tab = 2;
+                  _updateFocusToken++;
+                }),
                 onSearch: () => setState(() {
                   _media = null;
                   _error = null;
@@ -1036,12 +1053,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 },
                 engine: _engine,
                 appVersion: _appVersion,
+                updateFocusToken: _updateFocusToken,
                 updateStatus: _updateStatus,
                 updateInfo: _updateInfo,
                 updateError: _updateError,
                 installingUpdate: _installingUpdate,
                 updateProgress: _updateProgress,
-                onCheckUpdate: _checkForUpdate,
                 onInstallUpdate: _installUpdate,
                 engineVersion: _engineVersion,
                 engineUpdatedAt: _engineUpdatedAt,
