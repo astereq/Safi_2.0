@@ -19,6 +19,20 @@ class MainActivity : FlutterActivity() {
         // قناة تحديث التطبيق: تنزيل الـAPK في خدمة أمامية بتقدّم حقيقي.
         UpdatePlugin(this, flutterEngine.dartExecutor.binaryMessenger).register()
 
+        // قناة حذف الملفات: حذف حقيقي من الميديا ستور مش إزالة من القائمة.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "safi/files",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "delete" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    result.success(MediaDeleter.delete(this, path))
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         shareChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "safi/share",

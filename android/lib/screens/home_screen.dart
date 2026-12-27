@@ -224,7 +224,7 @@ class _UpdateCard extends StatelessWidget {
                     ),
                     SizedBox(height: 1),
                     Text(
-                      'نزّله من الإعدادات',
+                      'اضغط هنا للتنزيل من الإعدادات',
                       style: TextStyle(fontSize: 10.5, color: SafiColors.muted),
                     ),
                   ],

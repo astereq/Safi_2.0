@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
+import '../services/media_deleter.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/download_row.dart';
@@ -56,6 +57,63 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     super.dispose();
   }
 
+  void _snack(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message, style: const TextStyle(fontSize: 12.5)),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF1B1E23),
+      ),
+    );
+  }
+
+  /// حذف الملف من الجهاز فعلًا، بعد تأكيد. مش إزالة من القائمة.
+  Future<void> _deleteFile(DownloadItem item) async {
+    final path = item.savedPath;
+    if (path == null || path.isEmpty) {
+      _snack('مفيش مسار محفوظ للملف ده.');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF17140E),
+        title: const Text('حذف الملف من الجهاز؟',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        content: const Text(
+          'الملف هيتشال من الجهاز خالص، ومش هيرجع تاني.',
+          style: TextStyle(fontSize: 12.5, height: 1.7),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('احذف',
+                style: TextStyle(color: Color(0xFFFF6B6B), fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final result = await MediaDeleter.delete(path);
+    if (!mounted) return;
+    switch (result) {
+      case 'deleted':
+        widget.onRemove(item);
+        _snack('اتحذف الملف من الجهاز.');
+      case 'missing':
+        widget.onRemove(item);
+        _snack('الملف مش موجود على الجهاز أصلًا، شيلته من القائمة.');
+      case 'denied':
+        _snack('مش قادر أمسح الملف: الصلاحية مرفوضة.');
+      default:
+        _snack('تعذّر حذف الملف. جرّب من مدير الملفات.');
+    }
+  }
+
   /// فلتر واحد لكل تاب، عشان العدّاد والقائمة يستخدموا نفس الشرط بالظبط.
   bool _matchesFilter(DownloadItem item) => switch (_filter) {
         1 => item.isLive,
@@ -96,18 +154,32 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                const Text('التنزيلات', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                // على الخط الكبير العنوان بيتقصّر بدل ما يزحم العدّاد.
+                const Flexible(
+                  child: Text(
+                    'التنزيلات',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  ),
+                ),
                 const SizedBox(width: 8),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 3),
                   child: Text('${widget.items.length}', style: SafiText.label.copyWith(color: SafiColors.gold)),
                 ),
-                const Spacer(),
                 if (live > 0 || waiting > 0)
-                  Text(
-                    '$live شغّال · $waiting مستني',
-                    style: SafiText.label,
-                  ),
+                  Expanded(
+                    child: Text(
+                      '$live شغّال · $waiting مستني',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.left,
+                      style: SafiText.label,
+                    ),
+                  )
+                else
+                  const Spacer(),
               ],
             ),
           ),
@@ -261,10 +333,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                       Padding(
                         padding: const EdgeInsets.fromLTRB(18, 16, 18, 0),
                         child: Text(
-                          'الملفات اللي خلصت: الفيديو في ${widget.folders.video} وبيظهر في الجاليري، '
-                          'والصوت في ${widget.folders.audio} وبيظهر في تطبيق الموسيقى وفي الملفات. '
-                          '«إلغاء» بيوقف التنزيل الشغّال، و«حذف» بيشيل العنصر من القائمة بس. '
-                          'مفيش أي حاجة بتترفع لأي سيرفر.',
+                          'الفيديو في ${widget.folders.video} والصوت في ${widget.folders.audio}، '
+                          'وبيظهروا في الجاليري والموسيقى. مفيش أي حاجة بتترفع لأي سيرفر.',
                           style: SafiText.meta.copyWith(fontSize: 10.5, height: 1.7),
                         ),
                       ),
@@ -291,6 +361,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             ? () => widget.onRetry(item)
             : null,
         onRemove: () => widget.onRemove(item),
+        onDelete: item.phase == DownloadPhase.done ? () => _deleteFile(item) : null,
       ),
     );
   }
@@ -344,6 +415,7 @@ class _DetailsSheet extends StatelessWidget {
     required this.onOpenFolder,
     required this.onRetry,
     required this.onRemove,
+    this.onDelete,
   });
 
   final DownloadItem item;
@@ -352,6 +424,7 @@ class _DetailsSheet extends StatelessWidget {
   final VoidCallback? onOpenFolder;
   final VoidCallback? onRetry;
   final VoidCallback onRemove;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -464,10 +537,22 @@ class _DetailsSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
               ],
+              if (onDelete != null) ...[
+                _SheetButton(
+                  label: 'حذف الملف من الجهاز',
+                  icon: Icons.delete_forever_rounded,
+                  danger: true,
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    onDelete!();
+                  },
+                  wide: true,
+                ),
+                const SizedBox(height: 8),
+              ],
               _SheetButton(
                 label: 'إزالة من القائمة',
-                icon: Icons.delete_outline_rounded,
-                danger: true,
+                icon: Icons.playlist_remove_rounded,
                 onTap: () {
                   Navigator.of(context).pop();
                   onRemove();
@@ -476,7 +561,9 @@ class _DetailsSheet extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                'الإزالة بتشيل العنصر من القائمة بس. الملف نفسه بيفضل على الجهاز في مجلده.',
+                onDelete == null
+                    ? 'الإزالة بتشيل العنصر من القائمة بس. الملف نفسه بيفضل على الجهاز في مجلده.'
+                    : '«حذف الملف» بيمسحه من الجهاز خالص. «إزالة من القائمة» بتشيله من القائمة بس والملف بيفضل في مجلده.',
                 textAlign: TextAlign.center,
                 style: SafiText.meta.copyWith(fontSize: 10),
               ),
