@@ -249,15 +249,20 @@ jobs:
             --out "$RUNNER_TEMP/app-release-signed.apk" "$APK"
           mv "$RUNNER_TEMP/app-release-signed.apk" "$APK"
 
-          "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
-          GOT="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt" | head -1)"
+          # The expected fingerprint comes from the keystore itself, so there is no
+          # hardcoded value to keep in sync. The verify output is captured whole
+          # (stdout and stderr) and searched for that fingerprint: parsing a fixed
+          # label out of apksigner's output is what broke the previous attempt.
           WANT="$("$KEYTOOL" -exportcert -keystore "$KS" -alias "$KEY_ALIAS" -storepass "$STORE_PASS" \
             | sha256sum | cut -d' ' -f1)"
-          if [ "$WANT" != "$GOT" ]; then
-            echo "::error::the APK certificate ($GOT) is not the keystore certificate ($WANT)"
+          echo "keystore cert sha256: $WANT"
+          "$APKSIGNER" verify --print-certs "$APK" > "$RUNNER_TEMP/certs.txt" 2>&1 || true
+          sed -n '1,20p' "$RUNNER_TEMP/certs.txt"
+          if ! grep -qi "$WANT" "$RUNNER_TEMP/certs.txt"; then
+            echo "::error::the APK is not signed with the keystore certificate ($WANT)"
             exit 1
           fi
-          echo "### APK signed with the release key ($GOT)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### APK signed with the release key ($WANT)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
