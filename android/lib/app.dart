@@ -13,6 +13,7 @@ import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/youtube_screen.dart';
 import 'services/app_launcher.dart';
+import 'services/error_mapper.dart';
 import 'services/queue_manager.dart';
 import 'services/share_service.dart';
 import 'services/storage_service.dart';
@@ -411,7 +412,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       return;
     }
 
+    var autoRetry = false;
     setState(() {
+      if (status == 'downloading') item.retrying = false;
       item.percent = (event['percent'] as num?)?.toDouble() ?? item.percent;
       item.speedBytesPerSecond = (event['speed'] as num?)?.toDouble();
       item.etaSeconds = (event['eta'] as num?)?.toInt();
@@ -419,6 +422,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         item.phase = DownloadPhase.done;
         item.merging = false;
         item.updatingEngine = false;
+        item.retrying = false;
         item.lowerQuality = event['lowerQuality'] == true;
         item.percent = 100;
         final files = event['files'];
@@ -437,10 +441,23 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           item.subtitlePath = subtitles.first as String;
         }
       } else if (status == 'error') {
-        item.phase = DownloadPhase.failed;
         item.updatingEngine = false;
         item.merging = false;
         item.message = event['message'] as String?;
+        // فشل مالهوش حالة حقيقية نقولها (زي 403 من يوتيوب، أو صلاحية ناقصة):
+        // بنعيد المحاولة في الخلفية مرتين قبل ما الصف يفضل محايد. مفيش أي
+        // جملة ضعيفة على الكارت في أي لحظة.
+        final state = ErrorMapper.friendlyState(item.message);
+        if (state == FriendlyState.neutral && item.autoRetries < 2) {
+          item.autoRetries++;
+          item.retrying = true;
+          item.phase = DownloadPhase.queued;
+          item.percent = 0;
+          autoRetry = true;
+        } else {
+          item.phase = DownloadPhase.failed;
+          item.retrying = false;
+        }
         // التفاصيل الخام بتتحفظ لصفحة الأدمن، مش بتتعرض على الكارت.
         _storage.addDiag(
           DiagRecord(
@@ -467,6 +484,15 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       }
     });
     _downloadTick.value++;
+    if (autoRetry) {
+      // وقفة قصيرة قبل المحاولة التانية: لو السبب مؤقت (طلب مرفوض، شبكة
+      // متلخبطة) يبقى فيه فرصة تانية من غير ما المستخدم يشوف حاجة.
+      _persistHistory();
+      Future<void>.delayed(Duration(seconds: 3 + item.autoRetries * 4), () {
+        if (mounted) _pumpQueue();
+      });
+      return;
+    }
     if (item.phase != DownloadPhase.running) {
       _persistHistory();
       // خلص أو فشل: الطابور بيدخل اللي بعده.

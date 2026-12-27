@@ -69,28 +69,26 @@ void main() {
   });
 
   group('رسايل الفشل', () {
-    test('فشل الدمج بسبب مساحة ناقصة بيتقال إنه مساحة مش ffmpeg', () {
-      final info = ErrorMapper.describe(
-        'ERROR: Postprocessing: Conversion failed! '
-        'ffmpeg: No space left on device',
+    test('مساحة ناقصة بتتقال مساحة', () {
+      final state = ErrorMapper.friendlyState(
+        'ERROR: Postprocessing: Conversion failed! ffmpeg: No space left on device',
       );
-      expect(info.title, 'المساحة خلصت');
+      expect(state, FriendlyState.noSpace);
     });
 
-    test('فشل الدمج الحقيقي بيتقال إنه مشكلة دمج', () {
-      final info = ErrorMapper.describe(
-        'ERROR: Postprocessing: ffmpeg not found. Please install or provide the path using --ffmpeg-location',
+    test('فشل الدمج بيفضل محايد: مفيش جملة ناقصة على الكارت', () {
+      expect(
+        ErrorMapper.friendlyState(
+          'ERROR: Postprocessing: ffmpeg not found. Please install or provide the path using --ffmpeg-location',
+        ),
+        FriendlyState.neutral,
       );
-      expect(info.title, 'مشكلة في الدمج');
-      expect(info.message, contains('دمج'));
-    });
-
-    test('كوديك مش مسموح في mp4 بيتقال إنه مشكلة دمج', () {
-      final info = ErrorMapper.describe(
-        'ERROR: Postprocessing: Conversion failed! '
-        'Could not find tag for codec vp9 in stream #0, codec not currently supported in container',
+      expect(
+        ErrorMapper.friendlyState(
+          'ERROR: Postprocessing: Conversion failed! Could not find tag for codec vp9 in stream #0',
+        ),
+        FriendlyState.neutral,
       );
-      expect(info.title, 'مشكلة في الدمج');
     });
   });
 }

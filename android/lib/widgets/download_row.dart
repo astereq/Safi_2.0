@@ -112,7 +112,9 @@ class DownloadRow extends StatelessWidget {
           ],
           // سبب الفشل بيظهر دايمًا، مش في وضع المطوّر بس: المستخدم لازم
           // يعرف ليه وقف بدل ما يشوف «فشل» وبس.
-          if (failed) ...[
+          // الجملة بتظهر بس لو فيه حالة حقيقية تتقال. لو مفيش، الصف بيفضل
+          // محايد والسبب الخام في صفحة الأدمن.
+          if (failed && ErrorMapper.friendlyTitle(item.message) != null) ...[
             const SizedBox(height: 10),
             _errorBox(context),
           ],
@@ -129,7 +131,9 @@ class DownloadRow extends StatelessWidget {
       DownloadPhase.running => ('بينزل', SafiColors.gold),
       DownloadPhase.paused => ('متوقف', SafiColors.gold),
       DownloadPhase.done => ('تم', SafiColors.green),
-      DownloadPhase.failed => ('فشل', SafiColors.red),
+      DownloadPhase.failed => ErrorMapper.friendlyTitle(item.message) == null
+          ? ('متوقف', SafiColors.muted)
+          : ('فشل', SafiColors.red),
       DownloadPhase.cancelled => ('ملغي', SafiColors.muted),
     };
 
@@ -198,7 +202,7 @@ class DownloadRow extends StatelessWidget {
 
   /// سبب التوقف للمستخدم العادي: جملة ودّية واحدة بس.
   ///
-  /// «مفيش نت»، «مفيش مساحة»، أو «مش قادر أنزّل دلوقتي، جرّب تاني». مفيش كود
+  /// «مفيش نت»، «مفيش مساحة»، أو «الفيديو مش متاح». مفيش كود
   /// خطأ ولا كلمة تقنية ولا إنجليزي على الكارت. التفاصيل الخام (المرحلة،
   /// الـselector، رسالة المحرك، إصدار المحرك، ffmpeg، المساحة) بقت في صفحة
   /// الأدمن، وبتتفتح بقفل الشاشة.
@@ -216,7 +220,7 @@ class DownloadRow extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              ErrorMapper.friendlyTitle(item.message),
+              ErrorMapper.friendlyTitle(item.message) ?? '',
               style: const TextStyle(fontSize: 11.5, height: 1.5, color: Color(0xFFFCA5A5)),
             ),
           ),
@@ -277,18 +281,20 @@ class DownloadRow extends StatelessWidget {
       );
     }
     if (failed) {
+      // المحاولة بتحصل لوحدها في الخلفية؛ الإعادة اليدوية زرار صغير جنب
+      // الحذف، مش الطريق الأساسي.
       return Row(
         children: [
           Expanded(
             child: _Primary(
-              icon: Icons.refresh_rounded,
-              label: 'إعادة المحاولة',
-              color: SafiColors.gold,
-              onTap: onRetry,
+              icon: Icons.delete_outline_rounded,
+              label: 'حذف من القائمة',
+              color: SafiColors.muted,
+              onTap: onRemove,
             ),
           ),
           const SizedBox(width: 8),
-          _Small(icon: Icons.delete_outline, label: 'حذف من القائمة', color: SafiColors.red, onTap: onRemove),
+          _Small(icon: Icons.refresh_rounded, label: 'إعادة المحاولة', color: SafiColors.gold, onTap: onRetry),
         ],
       );
     }
@@ -375,6 +381,7 @@ class DownloadRow extends StatelessWidget {
   String _subtitle() {
     switch (item.phase) {
       case DownloadPhase.queued:
+        if (item.retrying) return 'بيحاول تاني…';
         return 'مستني دوره في الطابور.';
       case DownloadPhase.paused:
         return 'متوقف عند ${item.percent.toStringAsFixed(0)}%، والتكميل بيكمّل من نفس النقطة.';
@@ -402,23 +409,6 @@ class DownloadRow extends StatelessWidget {
         return 'اتلغى، والملف ما اتحفظش.';
     }
   }
-}
-
-/// آخر سطر فيه ERROR من رسالة المحرك، من غير تكرار كلمة ERROR، وبحد أقصى
-/// ٢٤٠ حرف. لو مفيش ERROR خالص بنعرض آخر سطر.
-String readableError(String? message) {
-  final raw = (message ?? '').trim();
-  if (raw.isEmpty) return 'التنزيل وقف قبل ما يخلص. جرّب تاني.';
-  final lines = raw
-      .split(RegExp(r'[\r\n]+'))
-      .map((line) => line.trim())
-      .where((line) => line.isNotEmpty)
-      .toList();
-  if (lines.isEmpty) return 'التنزيل وقف قبل ما يخلص. جرّب تاني.';
-  final errors = lines.where((line) => line.toUpperCase().contains('ERROR')).toList();
-  final picked = errors.isNotEmpty ? errors.last : lines.last;
-  final cleaned = picked.replaceFirst(RegExp(r'^ERROR:\s*', caseSensitive: false), '');
-  return cleaned.length > 240 ? '${cleaned.substring(0, 240)}…' : cleaned;
 }
 
 /// دايرة الحالة على يمين الكارت.

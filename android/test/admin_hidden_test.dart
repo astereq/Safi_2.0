@@ -55,19 +55,21 @@ void main() {
     expect(SafiBuild.developerTools, isFalse);
   });
 
-  testWidgets('التنزيل الفاشل بيوري جملة ودّية واحدة بس', (tester) async {
+  testWidgets('فشل تقني مالوش حالة حقيقية بيسيب الكارت محايد', (tester) async {
     await tester.pumpWidget(_host(DownloadRow(item: _failed())));
 
-    // المستخدم العادي بيشوف جملة واحدة، من غير أي تفاصيل تقنية.
-    expect(find.text('مش قادر أنزّل دلوقتي، جرّب تاني'), findsOneWidget);
+    // مفيش جملة ضعيفة على الكارت: لا سبب تقني، ولا «جرّب تاني».
+    expect(find.text('مش قادر أنزّل دلوقتي، جرّب تاني'), findsNothing);
+    expect(find.textContaining('جرّب تاني'), findsNothing);
     expect(find.text('صلاحية ناقصة في النظام'), findsNothing);
     expect(find.text('تفاصيل'), findsNothing);
-    expect(find.text('نسخ تقرير الخطأ'), findsNothing);
     expect(find.textContaining('ACCESS_NETWORK_STATE'), findsNothing);
     expect(find.textContaining('ConnectivityService'), findsNothing);
+    // والحالة بتتقال بصدق: متوقف.
+    expect(find.text('متوقف'), findsOneWidget);
   });
 
-  testWidgets('مفيش نت ومفيش مساحة بيظهروا بنفس الجملة الودّية', (tester) async {
+  testWidgets('الحالات التلاتة الحقيقية بتظهر على الكارت', (tester) async {
     await tester.pumpWidget(
       _host(
         Column(
@@ -90,6 +92,15 @@ void main() {
                 message: 'OSError: [Errno 28] No space left on device',
               ),
             ),
+            DownloadRow(
+              item: DownloadItem(
+                id: 'v',
+                title: 'فيديو',
+                label: '1080p',
+                phase: DownloadPhase.failed,
+                message: 'ERROR: [youtube] abc: Private video. Sign in if you have been granted access',
+              ),
+            ),
           ],
         ),
       ),
@@ -97,9 +108,10 @@ void main() {
 
     expect(find.text('مفيش نت'), findsOneWidget);
     expect(find.text('مفيش مساحة'), findsOneWidget);
+    expect(find.text('الفيديو مش متاح'), findsOneWidget);
   });
 
-  testWidgets('التنزيل الفاشل فيه زرارين بس: إعادة المحاولة وحذف', (tester) async {
+  testWidgets('التنزيل الفاشل فيه زرارين: حذف أساسي وإعادة محاولة صغيرة', (tester) async {
     await tester.pumpWidget(_host(DownloadRow(item: _failed())));
 
     expect(find.text('إعادة المحاولة'), findsOneWidget);
@@ -113,7 +125,7 @@ void main() {
     SafiBuild.developerTools = true;
     await tester.pumpWidget(_host(DownloadRow(item: _failed())));
 
-    expect(find.text('مش قادر أنزّل دلوقتي، جرّب تاني'), findsOneWidget);
+    expect(find.textContaining('جرّب تاني'), findsNothing);
     expect(find.text('تفاصيل'), findsNothing);
     expect(find.text('نسخ تقرير الخطأ'), findsNothing);
     expect(find.textContaining('ConnectivityService'), findsNothing);
