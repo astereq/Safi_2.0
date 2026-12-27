@@ -259,6 +259,7 @@ class SearchResult {
     required this.thumbnailUrl,
     this.durationSeconds,
     this.uploader = '',
+    this.viewCount,
   });
 
   final String id;
@@ -267,6 +268,7 @@ class SearchResult {
   final String thumbnailUrl;
   final int? durationSeconds;
   final String uploader;
+  final int? viewCount;
 
   factory SearchResult.fromMap(Map<String, dynamic> map) {
     final id = (map['id'] as String?) ?? '';
@@ -283,6 +285,7 @@ class SearchResult {
           : 'https://i.ytimg.com/vi/$id/mqdefault.jpg',
       durationSeconds: (map['duration'] as num?)?.toInt(),
       uploader: (map['uploader'] as String?) ?? '',
+      viewCount: (map['viewCount'] as num?)?.toInt(),
     );
   }
 }

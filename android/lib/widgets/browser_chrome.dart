@@ -1,0 +1,240 @@
+import 'package:flutter/material.dart';
+
+import '../services/browser_policy.dart';
+import '../theme/app_theme.dart';
+
+/// هيكل المتصفح الداخلي اللي بيبان للمستخدم.
+///
+/// الصفحة نفسها (الـWebView) بتوصل جوّه [surface]، والباقي هنا: شريط فوق
+/// فيه إغلاق واسم الصفحة ورجوع وتحديث وفتح في المتصفح، وسطر تحميل رفيع،
+/// وسطر الفشل الوحيد. الفصل ده مقصود: الشكل كله بيتشاف ويتختبر من غير
+/// جهاز أندرويد، والصفحة بس هي اللي محتاجة جهاز.
+class BrowserChrome extends StatelessWidget {
+  const BrowserChrome({
+    super.key,
+    required this.surface,
+    required this.loading,
+    required this.failed,
+    required this.canGoBack,
+    required this.onBack,
+    required this.onReload,
+    required this.onOpenExternal,
+    required this.onClose,
+    this.firstLoad = false,
+  });
+
+  /// الـWebView نفسه، أو أي حاجة بتتحط مكانه.
+  final Widget surface;
+
+  /// الصفحة لسه بتفتح.
+  final bool loading;
+
+  /// لسه مفيش صفحة اترسمت خالص: هنا بس بنعرض دوّارة في النص،
+  /// بعد كده سطر رفيع فوق بيكفي.
+  final bool firstLoad;
+
+  /// الصفحة نفسها مفتحتش: بنعرض سطر واحد وزرار المتصفح.
+  final bool failed;
+
+  /// فيه صفحة قبل دي جوّه المتصفح.
+  final bool canGoBack;
+
+  final VoidCallback onBack;
+  final VoidCallback onReload;
+  final VoidCallback onOpenExternal;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: SafiColors.background,
+      child: Column(
+        children: [
+          _BrowserTopBar(
+            canGoBack: canGoBack,
+            onBack: onBack,
+            onReload: onReload,
+            onOpenExternal: onOpenExternal,
+            onClose: onClose,
+          ),
+          SizedBox(
+            height: 2,
+            child: loading
+                ? const LinearProgressIndicator(
+                    minHeight: 2,
+                    backgroundColor: SafiColors.surfaceAlt,
+                    valueColor: AlwaysStoppedAnimation<Color>(SafiColors.gold),
+                  )
+                : null,
+          ),
+          Expanded(
+            child: failed
+                ? _FailurePanel(onOpenExternal: onOpenExternal)
+                : Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      surface,
+                      if (loading && firstLoad) const _OpeningLine(),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BrowserTopBar extends StatelessWidget {
+  const _BrowserTopBar({
+    required this.canGoBack,
+    required this.onBack,
+    required this.onReload,
+    required this.onOpenExternal,
+    required this.onClose,
+  });
+
+  final bool canGoBack;
+  final VoidCallback onBack;
+  final VoidCallback onReload;
+  final VoidCallback onOpenExternal;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: const BoxDecoration(
+        color: Color(0xF20C0E0D),
+        border: Border(bottom: BorderSide(color: SafiColors.line)),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            icon: const Icon(Icons.close_rounded, size: 20),
+            color: SafiColors.muted,
+            tooltip: 'إغلاق',
+            onPressed: onClose,
+          ),
+          const Flexible(
+            child: Text(
+              'يوتيوب',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: SafiColors.text,
+              ),
+            ),
+          ),
+          const Spacer(),
+          if (canGoBack)
+            IconButton(
+              icon: const Icon(Icons.arrow_back, size: 20),
+              color: SafiColors.muted,
+              tooltip: 'رجوع',
+              onPressed: onBack,
+            ),
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded, size: 20),
+            color: SafiColors.muted,
+            tooltip: 'تحديث',
+            onPressed: onReload,
+          ),
+          IconButton(
+            icon: const Icon(Icons.open_in_browser_rounded, size: 20),
+            color: SafiColors.gold,
+            tooltip: 'افتح في المتصفح',
+            onPressed: onOpenExternal,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// أول فتح: الصفحة لسه سودة، فبنقول إن فيه حاجة بتحصل بدل شاشة فاضية.
+class _OpeningLine extends StatelessWidget {
+  const _OpeningLine();
+
+  @override
+  Widget build(BuildContext context) {
+    return const IgnorePointer(
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.4, color: SafiColors.gold),
+            ),
+            SizedBox(height: 12),
+            Text(
+              'بيفتح…',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: SafiColors.text),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// سطر الفشل الوحيد: جملة واحدة وزرار واحد.
+class _FailurePanel extends StatelessWidget {
+  const _FailurePanel({required this.onOpenExternal});
+
+  final VoidCallback onOpenExternal;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 26),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.wifi_off_rounded, size: 24, color: SafiColors.muted),
+            const SizedBox(height: 10),
+            const Text(
+              BrowserPolicy.failureLine,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, height: 1.6, color: SafiColors.text),
+            ),
+            const SizedBox(height: 14),
+            InkWell(
+              onTap: onOpenExternal,
+              borderRadius: BorderRadius.circular(SafiRadius.small),
+              child: Container(
+                height: 38,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: SafiColors.gold,
+                  borderRadius: BorderRadius.circular(SafiRadius.small),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.open_in_browser_rounded, size: 16, color: Color(0xFF14100A)),
+                    SizedBox(width: 6),
+                    Text(
+                      'افتح في المتصفح',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF14100A),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

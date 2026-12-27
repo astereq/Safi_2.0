@@ -4,13 +4,31 @@ import '../format_utils.dart';
 import '../models/models.dart';
 import '../theme/app_theme.dart';
 
-/// نتائج البحث: صورة وعنوان ومدة والقناة، والضغط على أي نتيجة بيدخل على
-/// الفحص وشيت الجودة على طول.
+/// نتائج البحث: كل صف فيه الصورة الكبيرة، والعنوان، والقناة، والمشاهدات،
+/// والمدة، وزرار تنزيل على الشمال — عشان المستخدم ينزّل من غير ما يفتح حاجة.
 class SearchResultsList extends StatelessWidget {
-  const SearchResultsList({super.key, required this.results, required this.onPick});
+  const SearchResultsList({
+    super.key,
+    required this.results,
+    required this.onPick,
+    required this.onDownload,
+    this.busyId,
+    this.onLoadMore,
+    this.loadingMore = false,
+    this.resultsDone = false,
+  });
 
   final List<SearchResult> results;
   final ValueChanged<SearchResult> onPick;
+  final ValueChanged<SearchResult> onDownload;
+
+  /// النتيجة اللي بيتقرا بياناتها دلوقتي، عشان زرارها يبان مشغول بصدق.
+  final String? busyId;
+
+  /// بيتنادى لما آخر القايمة يبان: نفس البحث بنافذة أكبر.
+  final VoidCallback? onLoadMore;
+  final bool loadingMore;
+  final bool resultsDone;
 
   @override
   Widget build(BuildContext context) {
@@ -18,7 +36,7 @@ class SearchResultsList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 4),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 2),
           child: Align(
             alignment: Alignment.centerRight,
             child: Text(
@@ -28,23 +46,42 @@ class SearchResultsList extends StatelessWidget {
           ),
         ),
         for (final result in results)
-          _ResultRow(result: result, onTap: () => onPick(result)),
+          _ResultRow(
+            result: result,
+            busy: busyId == result.id,
+            onTap: () => onPick(result),
+            onDownload: () => onDownload(result),
+          ),
+        _LoadMoreFooter(
+          onLoadMore: onLoadMore,
+          loading: loadingMore,
+          done: resultsDone,
+        ),
       ],
     );
   }
 }
 
 class _ResultRow extends StatelessWidget {
-  const _ResultRow({required this.result, required this.onTap});
+  const _ResultRow({
+    required this.result,
+    required this.busy,
+    required this.onTap,
+    required this.onDownload,
+  });
 
   final SearchResult result;
+  final bool busy;
   final VoidCallback onTap;
+  final VoidCallback onDownload;
 
   @override
   Widget build(BuildContext context) {
     final duration = result.durationSeconds;
+    final views = formatViews(result.viewCount);
+    final channel = result.uploader;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
@@ -56,40 +93,41 @@ class _ResultRow extends StatelessWidget {
             border: Border.all(color: SafiColors.line),
           ),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              // الصورة على حرف اليمين، وعليها شارة المدة.
               ClipRRect(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(9),
                 child: SizedBox(
-                  width: 96,
-                  height: 54,
+                  width: 112,
+                  height: 64,
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
                       Image.network(
                         result.thumbnailUrl,
                         fit: BoxFit.cover,
-                        errorBuilder: (context, error, stack) => const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(colors: [Color(0xFF2B3A5C), Color(0xFF101521)]),
-                          ),
-                        ),
+                        errorBuilder: (context, error, stack) => const _ThumbPlaceholder(),
                         loadingBuilder: (context, child, progress) =>
-                            progress == null ? child : const ColoredBox(color: Color(0xFF1B2030)),
+                            progress == null ? child : const _ThumbPlaceholder(),
                       ),
                       if (duration != null && duration > 0)
                         Positioned(
-                          bottom: 3,
-                          left: 3,
+                          left: 4,
+                          bottom: 4,
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                             decoration: BoxDecoration(
-                              color: const Color(0xB3000000),
-                              borderRadius: BorderRadius.circular(3),
+                              color: Colors.black.withValues(alpha: 0.78),
+                              borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
                               formatDuration(duration),
-                              style: const TextStyle(fontSize: 9, color: Colors.white),
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         ),
@@ -97,35 +135,152 @@ class _ResultRow extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       result.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.35),
+                      style: const TextStyle(fontSize: 13, height: 1.45, fontWeight: FontWeight.w700),
                     ),
-                    if (result.uploader.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        result.uploader,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 10, color: SafiColors.muted),
+                    if (channel.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          channel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: SafiText.meta.copyWith(fontSize: 11),
+                        ),
                       ),
-                    ],
+                    if (views != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          views,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: SafiText.meta.copyWith(fontSize: 10.5),
+                        ),
+                      ),
                   ],
                 ),
               ),
-              const Padding(
-                padding: EdgeInsets.only(right: 4, top: 2),
-                child: Icon(Icons.chevron_left, size: 16, color: SafiColors.muted),
+              const SizedBox(width: 6),
+              // زرار التنزيل على حرف الشمال.
+              SizedBox(
+                width: 40,
+                height: 40,
+                child: busy
+                    ? const Padding(
+                        padding: EdgeInsets.all(11),
+                        child: CircularProgressIndicator(strokeWidth: 2, color: SafiColors.gold),
+                      )
+                    : IconButton(
+                        onPressed: onDownload,
+                        tooltip: 'نزّل',
+                        icon: const Icon(Icons.download_rounded, size: 22, color: SafiColors.gold),
+                      ),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// عدد المشاهدات بالشكل العربي المختصر: 481 ألف، 1.2 مليون.
+String? formatViews(int? count) {
+  if (count == null || count <= 0) return null;
+  if (count >= 1000000) {
+    return '${_short(count / 1000000)} مليون مشاهدة';
+  }
+  if (count >= 1000) {
+    return '${_short(count / 1000)} ألف مشاهدة';
+  }
+  return '$count مشاهدة';
+}
+
+/// فاصلة عربية: النقطة اللاتينية جوه نص عربي بتقلب ترتيب الرقم.
+String _short(double value) {
+  if (value >= 100) return value.round().toString();
+  final text = value.toStringAsFixed(1);
+  if (text.endsWith('.0')) return text.substring(0, text.length - 2);
+  return text.replaceAll('.', '\u066B');
+}
+
+/// مكان الصورة وهي بتتحمّل أو لو مفتحتش: لون هادي وأيقونة، مش مربع مكسور.
+class _ThumbPlaceholder extends StatelessWidget {
+  const _ThumbPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: const Color(0xFF1B1F27),
+      child: const Center(
+        child: Icon(Icons.movie_outlined, size: 18, color: Colors.white24),
+      ),
+    );
+  }
+}
+
+/// آخر القايمة: بيطلب الصفحة اللي بعدها أول ما يبان، وبيقول بصراحة لو خلصت.
+class _LoadMoreFooter extends StatefulWidget {
+  const _LoadMoreFooter({this.onLoadMore, this.loading = false, this.done = false});
+
+  final VoidCallback? onLoadMore;
+  final bool loading;
+  final bool done;
+
+  @override
+  State<_LoadMoreFooter> createState() => _LoadMoreFooterState();
+}
+
+class _LoadMoreFooterState extends State<_LoadMoreFooter> {
+  @override
+  void initState() {
+    super.initState();
+    _maybeLoad();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LoadMoreFooter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _maybeLoad();
+  }
+
+  void _maybeLoad() {
+    if (widget.done || widget.loading) return;
+    final load = widget.onLoadMore;
+    if (load == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.done) {
+      return const Padding(
+        padding: EdgeInsets.fromLTRB(18, 16, 18, 24),
+        child: Center(
+          child: Text('مفيش نتايج أكتر', style: TextStyle(fontSize: 11, color: SafiColors.muted)),
+        ),
+      );
+    }
+    if (!widget.loading) return const SizedBox(height: 12);
+    return const Padding(
+      padding: EdgeInsets.fromLTRB(18, 16, 18, 24),
+      child: Center(
+        child: SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(strokeWidth: 2, color: SafiColors.gold),
         ),
       ),
     );

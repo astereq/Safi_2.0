@@ -574,6 +574,7 @@ class YtdlpPlugin(
                         "title" to entry.optString("title", "بدون عنوان"),
                         "duration" to if (entry.has("duration")) entry.optInt("duration") else null,
                         "uploader" to channel,
+                        "viewCount" to if (entry.has("view_count")) entry.optLong("view_count") else null,
                         "thumbnail" to thumb.ifEmpty { "https://i.ytimg.com/vi/$id/mqdefault.jpg" },
                         "url" to entry.optString("url").ifEmpty { "https://www.youtube.com/watch?v=$id" },
                     )

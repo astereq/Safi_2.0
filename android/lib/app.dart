@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'models/models.dart';
 import 'screens/admin_screen.dart';
+import 'screens/browser_screen.dart';
 import 'screens/downloads_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
@@ -116,6 +117,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// تنزل لصف التحديث كل مرة (مش أول مرة بس).
   int _updateFocusToken = 0;
   bool _searching = false;
+  String? _busyResultId;
+  String _searchQuery = '';
+  bool _searchMore = false;
+  bool _searchDone = false;
   List<SearchResult> _searchResults = <SearchResult>[];
   String? _engineVersion;
   DateTime? _engineUpdatedAt;
@@ -610,6 +615,35 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     return created;
   }
 
+  /// «المزيد»: يوتيوب نفسه جوّه التطبيق، والشريط السفلي بيفضل ظاهر تحته.
+  ///
+  /// المسار ده مابيلمسش محرك التنزيل خالص: الصفحة هي اللي بتشغّل الفيديو.
+  /// أي تاب تاني في الشريط بيقفل المتصفح ويروح للتاب.
+  void _openBrowser() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (routeContext) => Scaffold(
+          backgroundColor: SafiColors.background,
+          body: SafeArea(
+            bottom: false,
+            child: YoutubeBrowserScreen(
+              onOpenExternal: _openSite,
+              onClose: () => Navigator.of(routeContext).maybePop(),
+            ),
+          ),
+          bottomNavigationBar: SafiBottomNav(
+            index: -1,
+            activeCount: _downloads.where((item) => item.isActive).length,
+            onChanged: (index) {
+              Navigator.of(routeContext).maybePop();
+              setState(() => _tab = index);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   /// تاب يوتيوب: بيفتح شاشة السرد والاختيار فوق التطبيق.
   void _openYoutube() {
     Navigator.of(context).push(
@@ -713,24 +747,68 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     return _search(text);
   }
 
+  /// حجم الصفحة: ٣٠ نتيجة، وبعدها ٣٠ كمان كل ما المستخدم يوصل لآخر القايمة.
+  static const int _searchPage = 30;
+
   Future<void> _search(String query) async {
     setState(() {
       _searching = true;
       _error = null;
+      _searchQuery = query;
       _searchResults = <SearchResult>[];
+      _searchDone = false;
+      _searchMore = false;
       _media = null;
       _mediaNotifier.value = null;
     });
     try {
-      final results = await _service.search(query);
+      final results = await _service.search(query, limit: _searchPage);
       if (!mounted) return;
-      setState(() => _searchResults = results);
+      setState(() {
+        _searchResults = results;
+        _searchDone = results.length < _searchPage;
+      });
       if (results.isEmpty && mounted) _snack('مفيش نتائج للبحث ده.');
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return;
       setState(() => _error = error.message);
     } finally {
       if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  /// نفس البحث بنافذة أكبر، وبنضيف الجديد بس. مفيش مسار بحث تاني.
+  Future<void> _loadMoreResults() async {
+    if (_searchMore || _searchDone || _searchQuery.isEmpty || _searching) return;
+    final wanted = _searchResults.length + _searchPage;
+    setState(() => _searchMore = true);
+    try {
+      final results = await _service.search(_searchQuery, limit: wanted);
+      if (!mounted) return;
+      final seen = _searchResults.map((result) => result.id).toSet();
+      final fresh = results.where((result) => !seen.contains(result.id)).toList();
+      setState(() {
+        _searchResults = <SearchResult>[..._searchResults, ...fresh];
+        _searchDone = fresh.isEmpty || results.length < wanted;
+      });
+    } on YtdlpUnavailable catch (error) {
+      if (!mounted) return;
+      setState(() => _searchDone = true);
+      _snack(error.message);
+    } finally {
+      if (mounted) setState(() => _searchMore = false);
+    }
+  }
+
+  /// زرار التنزيل في صف النتيجة: نفس المسار المباشر لشيت الجودة، من غير ما
+  /// المستخدم يفتح الفيديو الأول. الصف بيبان مشغول بصدق لحد ما الشيت يفتح.
+  Future<void> _downloadResult(SearchResult result) async {
+    setState(() => _busyResultId = result.id);
+    try {
+      _setUrl(result.url);
+      await _probe(result.url, openSheet: true);
+    } finally {
+      if (mounted) setState(() => _busyResultId = null);
     }
   }
 
@@ -1368,7 +1446,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 isDemo: _service.isDemo,
                 onOpenSite: _openSite,
                 onAudioMode: () => _openQualitySheet(preferAudio: true),
-                onMore: () => setState(() => _tab = 2),
+                onOpenBrowser: _openBrowser,
                 updateAvailable: _updateStatus == UpdateCheckStatus.available &&
                     _updateInfo != null,
                 onOpenSettings: () => setState(() {
@@ -1384,6 +1462,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 searching: _searching,
                 searchResults: _searchResults,
                 onPickResult: _pickResult,
+                onDownloadResult: _downloadResult,
+                busyResultId: _busyResultId,
+                onLoadMore: _loadMoreResults,
+                loadingMore: _searchMore,
+                resultsDone: _searchDone,
                 onOpenYoutube: _openYoutube,
               ),
               DownloadsScreen(
@@ -1444,7 +1527,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
             ],
           ),
         ),
-        bottomNavigationBar: _BottomNav(
+        bottomNavigationBar: SafiBottomNav(
           index: _tab,
           activeCount: activeCount,
           onChanged: (index) => setState(() => _tab = index),
@@ -1453,8 +1536,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   }
 }
 
-class _BottomNav extends StatelessWidget {
-  const _BottomNav({required this.index, required this.activeCount, required this.onChanged});
+class SafiBottomNav extends StatelessWidget {
+  const SafiBottomNav({required this.index, required this.activeCount, required this.onChanged});
 
   final int index;
   final int activeCount;

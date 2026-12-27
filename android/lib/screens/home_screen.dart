@@ -30,13 +30,18 @@ class HomeScreen extends StatelessWidget {
     required this.isDemo,
     required this.onOpenSite,
     required this.onAudioMode,
-    required this.onMore,
+    required this.onOpenBrowser,
     this.updateAvailable = false,
     this.onOpenSettings,
     required this.onSearch,
     required this.searching,
     required this.searchResults,
     required this.onPickResult,
+    required this.onDownloadResult,
+    required this.onLoadMore,
+    this.loadingMore = false,
+    this.resultsDone = false,
+    this.busyResultId,
     required this.onOpenYoutube,
   });
 
@@ -57,11 +62,18 @@ class HomeScreen extends StatelessWidget {
   final bool isDemo;
   final ValueChanged<String> onOpenSite;
   final VoidCallback onAudioMode;
-  final VoidCallback onMore;
+
+  /// «المزيد»: بيفتح يوتيوب جوّه التطبيق (متصفح داخلي بالشريط السفلي).
+  final VoidCallback onOpenBrowser;
   final VoidCallback onSearch;
   final bool searching;
   final List<SearchResult> searchResults;
   final ValueChanged<SearchResult> onPickResult;
+  final ValueChanged<SearchResult> onDownloadResult;
+  final VoidCallback onLoadMore;
+  final bool loadingMore;
+  final bool resultsDone;
+  final String? busyResultId;
 
   /// بيفتح تاب يوتيوب: سرد قناة أو قائمة تشغيل، اختيار فيديوهات، وتنزيلهم.
   final VoidCallback onOpenYoutube;
@@ -104,7 +116,7 @@ class HomeScreen extends StatelessWidget {
               onSearch: onSearch,
               onYouTube: () => onOpenSite('https://www.youtube.com'),
               onMusic: onAudioMode,
-              onMore: onMore,
+              onMore: onOpenBrowser,
             ),
             const SizedBox(height: 16),
             if (updateAvailable)
@@ -133,7 +145,15 @@ class HomeScreen extends StatelessWidget {
                 ),
               ),
             if (!searching && searchResults.isNotEmpty)
-              SearchResultsList(results: searchResults, onPick: onPickResult),
+              SearchResultsList(
+                results: searchResults,
+                onPick: onPickResult,
+                onDownload: onDownloadResult,
+                busyId: busyResultId,
+                onLoadMore: onLoadMore,
+                loadingMore: loadingMore,
+                resultsDone: resultsDone,
+              ),
             const SizedBox(height: 18),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 18),
@@ -143,7 +163,7 @@ class HomeScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
-            SiteRow(onOpen: onOpenSite, onMore: onMore),
+            SiteRow(onOpen: onOpenSite, onMore: onOpenBrowser),
             if (media != null)
               MediaCard(
                 media: media!,
@@ -320,6 +340,7 @@ class _UpdateCard extends StatelessWidget {
 }
 
 /// شرائح الإجراءات السريعة: بحث، يوتيوب، الموسيقى، المزيد.
+/// «المزيد» بيفتح يوتيوب جوّه التطبيق في متصفح داخلي.
 class _Tabs extends StatelessWidget {
   const _Tabs({
     required this.onSearch,
