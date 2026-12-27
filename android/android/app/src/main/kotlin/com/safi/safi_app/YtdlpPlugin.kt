@@ -147,6 +147,8 @@ class YtdlpPlugin(
             "installApk" -> installApk(call, result)
             "defaultFolder" -> defaultFolderSafe(result)
             "saveFolders" -> saveFoldersSafe(result)
+            // ترجمة نزلت مع الفيديو: بنحطها جنب الملف في Movies/Safi.
+            "publishSubtitle" -> publishSubtitle(call, result)
             "storage" -> storage(result)
             "diagnostics" -> diagnostics(result)
             "exportDiagnostics" -> exportDiagnostics(result)
@@ -795,6 +797,29 @@ class YtdlpPlugin(
     }
 
     /// أسماء مكان الحفظ اللي المستخدم بيدوّر فيه فعليًا.
+    /// نشر ملف ترجمة اتكتب في مساحة التطبيق جنب الفيديو.
+    ///
+    /// بياخد مسار الملف المؤقت وبيرجّع المسار النسبي اللي اتحفظ بيه، أو null
+    /// لو الملف مش موجود.
+    private fun publishSubtitle(call: MethodCall, result: MethodChannel.Result) {
+        val rawPath = call.argument<String>("path")
+        val mime = call.argument<String>("mime") ?: "text/vtt"
+        if (rawPath.isNullOrBlank()) {
+            result.success(null)
+            return
+        }
+        val source = File(rawPath)
+        if (!source.exists() || source.length() == 0L) {
+            result.success(null)
+            return
+        }
+        try {
+            result.success(MediaStoreSaver.publishText(context, source, mime))
+        } catch (t: Throwable) {
+            result.success(null)
+        }
+    }
+
     private fun saveFoldersSafe(result: MethodChannel.Result) {
         try {
             result.success(saveFolders())

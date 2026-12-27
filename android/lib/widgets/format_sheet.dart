@@ -5,6 +5,7 @@ import '../format_utils.dart';
 import '../models/models.dart';
 import '../screens/player_screen.dart';
 import '../services/download_options.dart';
+import '../services/subtitles.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 
@@ -18,7 +19,7 @@ Future<void> showFormatSheet({
   required MediaInfo media,
   required String folder,
   required SaveFolders folders,
-  required void Function(FormatOption option, List<DownloadOption> extras) onStart,
+  required void Function(FormatOption option, List<DownloadOption> extras, SubtitleTrack? subtitle) onStart,
   bool preferAudio = false,
   ValueListenable<MediaInfo?>? mediaNotifier,
 }) {
@@ -34,6 +35,9 @@ Future<void> showFormatSheet({
 
   // خيارات إضافية بتتبني في دوال نقية في download_options.dart.
   bool trimOpen = false;
+  // الترجمة اللي المستخدم اختارها مع التنزيل. null = بدون.
+  bool subtitleOpen = false;
+  SubtitleTrack? subtitleChoice;
   final fromController = TextEditingController();
   final toController = TextEditingController();
 
@@ -291,6 +295,42 @@ Future<void> showFormatSheet({
                             const _Divider(),
                             const _Divider(),
                             _ExpandRow(
+                              open: subtitleOpen,
+                              title: 'الترجمة',
+                              value: subtitleChoice?.label ?? 'بدون',
+                              onTap: () => setSheetState(() => subtitleOpen = !subtitleOpen),
+                            ),
+                            if (subtitleOpen) ...[
+                              if (live.subtitles.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 8),
+                                  child: Text(
+                                    'الفيديو ده مفيهوش ترجمة.',
+                                    style: SafiText.meta,
+                                  ),
+                                )
+                              else ...[
+                                _SubtitleChoice(
+                                  label: 'بدون',
+                                  selected: subtitleChoice == null,
+                                  onTap: () => setSheetState(() {
+                                    subtitleChoice = null;
+                                    subtitleOpen = false;
+                                  }),
+                                ),
+                                for (final track in live.subtitles)
+                                  _SubtitleChoice(
+                                    label: track.label,
+                                    selected: subtitleChoice?.code == track.code,
+                                    onTap: () => setSheetState(() {
+                                      subtitleChoice = track;
+                                      subtitleOpen = false;
+                                    }),
+                                  ),
+                              ],
+                              const SizedBox(height: 4),
+                            ],
+                            _ExpandRow(
                               open: trimOpen,
                               title: 'جزء محدد من الفيديو',
                               value: trimSummary,
@@ -343,7 +383,7 @@ Future<void> showFormatSheet({
                                     ...trimOptions(fromSeconds, toSeconds),
                                 ];
                                 Navigator.of(context).pop();
-                                onStart(option, extras);
+                                onStart(option, extras, subtitleChoice);
                               },
                       ),
                     ),
@@ -664,6 +704,48 @@ class _TimeField extends StatelessWidget {
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(SafiRadius.small),
           borderSide: const BorderSide(color: SafiColors.gold),
+        ),
+      ),
+    );
+  }
+}
+
+/// اختيار ترجمة واحدة في شيت الجودة: نفس شكل صفوف الخيارات.
+class _SubtitleChoice extends StatelessWidget {
+  const _SubtitleChoice({required this.label, required this.selected, required this.onTap});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(SafiRadius.small),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+        child: Row(
+          children: [
+            Icon(
+              selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+              size: 17,
+              color: selected ? SafiColors.gold : SafiColors.muted,
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  color: selected ? SafiColors.text : SafiColors.muted,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

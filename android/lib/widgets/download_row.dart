@@ -369,8 +369,21 @@ class DownloadRow extends StatelessWidget {
         if (item.isDemo) parts.add('عرض');
         return parts.join(' · ');
       case DownloadPhase.done:
-        if (item.lowerQuality) return 'نزل بجودة أقل لأن الدمج مش متاح';
-        return 'محفوظ في مجلد Safi';
+        // الجودة اللي نزل بيها فعلاً، من نفس الحقول اللي الطلب اتبني بيها.
+        final quality = downloadedQualityLine(
+          isAudio: item.isAudio,
+          height: item.height,
+          label: item.label,
+          audioQuality: item.audioQuality,
+        );
+        if (item.lowerQuality) {
+          return quality == null
+              ? 'نزل بجودة أقل لأن الدمج مش متاح'
+              : '$quality · الدمج مش متاح فالجودة أقل';
+        }
+        final base = quality == null ? 'محفوظ في مجلد Safi' : '$quality · محفوظ في مجلد Safi';
+        // الترجمة اللي نزلت مع الملف بتتقال هنا، مش في شاشة تانية.
+        return item.subtitlePath == null ? base : '$base · الترجمة معاها';
       case DownloadPhase.failed:
         // الجملة الودّية في الصندوق تحت هي كل اللي المستخدم بيشوفه؛
         // مفيش سطر تاني يقول نفس الحاجة بشكل تقني.

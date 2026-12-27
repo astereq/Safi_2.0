@@ -430,6 +430,20 @@ class YtdlpService {
     }
   }
 
+  /// ترجمة اتكتبت في مساحة التطبيق: بتتنشر جنب الفيديو في Movies/Safi.
+  /// بترجّع المسار اللي اتحفظ بيه، أو null لو ماقدرتش.
+  Future<String?> publishSubtitle({required String path, String mime = 'text/vtt'}) async {
+    if (_demo) return null;
+    try {
+      return await _channel.invokeMethod<String>('publishSubtitle', <String, dynamic>{
+        'path': path,
+        'mime': mime,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   MediaInfo _mediaFromMap(Map<String, dynamic> raw) {
     final formats = <FormatOption>[];
     for (final entry in (raw['formats'] as List<dynamic>? ?? const [])) {

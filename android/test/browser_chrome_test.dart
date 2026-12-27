@@ -138,7 +138,7 @@ void main() {
               error: null,
               onUrlChanged: (_) {},
               onFetch: (_) {},
-              onStartDownload: (_, _) {},
+              onStartDownload: (_, _, _) {},
               folder: 'Download/Safi',
               folders: SaveFolders.fallback,
               onFolderTap: () {},

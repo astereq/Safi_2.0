@@ -62,6 +62,41 @@ object MediaStoreSaver {
         return keepInAppStorage(context, source, isAudio)
     }
 
+    /// ينشر ملف نصي (ترجمة .vtt) جنب الفيديو في Movies/Safi.
+    ///
+    /// ملفات الترجمة مش فيديو ولا صوت، فمكانها مجموعة Downloads في MediaStore
+    /// مع نفس المسار النسبي: بتظهر في تطبيق الملفات جنب الفيديو، وتقدر أي
+    /// مشغّل يلاقيها. لو فشل أي حاجة، الملف بيفضل في مساحة التطبيق.
+    fun publishText(context: Context, source: File, mime: String): String {
+        val displayName = safeDisplayName(source.name)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, VIDEO_DIR)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(collection, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { output ->
+                        source.inputStream().use { input -> input.copyTo(output) }
+                    }
+                    val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                    val actualName = displayNameOf(resolver, uri) ?: displayName
+                    source.delete()
+                    return "$VIDEO_DIR/$actualName"
+                }
+            } catch (t: Throwable) {
+                // بنكمّل على مساحة التطبيق بدل ما نضيّع الملف.
+            }
+        }
+        return keepInAppStorage(context, source, false)
+    }
+
     /// الاسم اللي MediaStore سجّله فعلًا للملف.
     private fun displayNameOf(resolver: ContentResolver, uri: Uri): String? {
         return try {

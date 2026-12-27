@@ -105,6 +105,8 @@ class DownloadItem {
     this.expectedBytes,
     this.stagingKey,
     this.extras = const <DownloadOption>[],
+    this.subtitle,
+    this.subtitlePath,
   });
 
   String id;
@@ -135,6 +137,13 @@ class DownloadItem {
 
   /// خيارات إضافية بتتنفّذ مع التنزيل: ترجمة، أو جزء محدد من الفيديو.
   final List<DownloadOption> extras;
+
+  /// الترجمة اللي المستخدم اختارها في شيت الجودة. نفس مصدر الترجمات اللي
+  /// المشغّل بيستخدمه، ومختارة قبل التنزيل مش بعده.
+  final SubtitleTrack? subtitle;
+
+  /// مسار ملف الترجمة بعد ما اتحفظ جنب الفيديو.
+  String? subtitlePath;
 
   /// حالة الترجمة بعد ما التنزيل يخلص: null (مطلبتش)، أو 'manual'
   /// (ترجمة منشورة)، أو 'auto' (ترجمة يوتيوب التلقائية)، أو 'none' (مطلوبة
@@ -201,7 +210,25 @@ class DownloadItem {
         'expectedBytes': expectedBytes,
         'stagingKey': stagingKey,
         'extras': extras.map((option) => option.toJson()).toList(),
+        'subtitleCode': subtitle?.code,
+        'subtitleName': subtitle?.name,
+        'subtitleAuto': subtitle?.auto,
+        'subtitleUrl': subtitle?.url,
+        'subtitlePath': subtitlePath,
       };
+
+  /// الترجمة المحفوظة مع العنصر، أو null لو العنصر اتنزّل من غير ترجمة.
+  static SubtitleTrack? _subtitleFromJson(Map<String, dynamic> json) {
+    final code = json['subtitleCode'];
+    if (code is! String || code.trim().isEmpty) return null;
+    final url = json['subtitleUrl'];
+    return SubtitleTrack(
+      code: code,
+      name: json['subtitleName'] is String ? json['subtitleName'] as String : code,
+      auto: json['subtitleAuto'] == true,
+      url: url is String && url.isNotEmpty ? url : null,
+    );
+  }
 
   /// قراءة متسامحة: أي حقل ناقص أو نوعه غلط بياخد قيمة افتراضية بدل ما
   /// القراءة كلها تفشل.
@@ -236,6 +263,8 @@ class DownloadItem {
       savedPath: json['savedPath'] is String ? json['savedPath'] as String : null,
       isAudio: json['isAudio'] == true,
       expectedBytes: json['expectedBytes'] is num ? (json['expectedBytes'] as num).toInt() : null,
+      subtitle: _subtitleFromJson(json),
+      subtitlePath: json['subtitlePath'] is String ? json['subtitlePath'] as String : null,
       stagingKey: json['stagingKey'] is String ? json['stagingKey'] as String : null,
       extras: json['extras'] is List
           ? (json['extras'] as List)

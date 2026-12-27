@@ -294,6 +294,12 @@ class SettingsScreen extends StatelessWidget {
           title: 'عن التطبيق',
           children: [
             const _ValueRow(label: 'بدون إعلانات ولا تتبع', value: 'دائمًا'),
+            // حقيقة عن التطبيق مش إعداد: المواقع المرفوضة قايمة ثابتة،
+            // والرفض بيحصل قبل ما الرابط يوصل للمحرك.
+            const _ValueRow(
+              label: 'صافي بيرفض ٢٨ موقع معروف قبل ما يوصلوا للمحرك، ومابيفحصش محتوى الفيديو.',
+              value: '',
+            ),
             _EngineRow(engine: engine),
             _EngineUpdateRow(
               version: engineVersion,

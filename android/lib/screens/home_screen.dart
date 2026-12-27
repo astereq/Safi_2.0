@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import '../services/subtitles.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/format_sheet.dart';
@@ -54,7 +55,8 @@ class HomeScreen extends StatelessWidget {
   final String? error;
   final ValueChanged<String> onUrlChanged;
   final ValueChanged<String> onFetch;
-  final void Function(FormatOption option, List<DownloadOption> extras) onStartDownload;
+  final void Function(FormatOption option, List<DownloadOption> extras, SubtitleTrack? subtitle)
+      onStartDownload;
   final String folder;
   final SaveFolders folders;
   final VoidCallback onFolderTap;

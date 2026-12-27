@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
@@ -6,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'format_utils.dart';
 import 'models/models.dart';
 import 'screens/admin_screen.dart';
 import 'screens/browser_screen.dart';
@@ -20,6 +23,7 @@ import 'services/error_mapper.dart';
 import 'services/queue_manager.dart';
 import 'services/share_service.dart';
 import 'services/storage_service.dart';
+import 'services/subtitles.dart';
 import 'services/update_route.dart';
 import 'services/update_service.dart';
 import 'services/url_validator.dart';
@@ -93,6 +97,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   String _defaultQuality = '1080p';
   EngineStatus? _engine;
   String? _lastClipboardUrl;
+
+  /// آخر رابط مرفوض في الحافظة، عشان رسالة الرفض ماتتكررش.
+  String? _lastRefusedClipboard;
   /// رابط من الحافظة معروض في بانر فوق، بدل ما يطلع تحت في سناك بار.
   String? _clipboardOffer;
   /// شاشة التمويه بتظهر في كل فتح للتطبيق وفي كل رجوع من الخلفية،
@@ -286,7 +293,15 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       final text = data?.text?.trim();
       if (text == null || text.isEmpty) return;
       if (text == _lastClipboardUrl) return;
-      if (!UrlValidator.isAllowed(text)) return;
+      final problem = UrlValidator.problem(text);
+      if (problem != null) {
+        // رابط مرفوض في الحافظة: بنقوله مرة واحدة بهدوء بدل ما نعديه في صمت.
+        // بنسجّله عشان مايتكررش مع كل رجوع للتطبيق.
+        if (text == _lastRefusedClipboard) return;
+        _lastRefusedClipboard = text;
+        if (mounted) _snack(problem);
+        return;
+      }
       _lastClipboardUrl = text;
       if (!mounted) return;
       setState(() => _clipboardOffer = text);
@@ -378,6 +393,39 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         audioQuality: item.audioQuality,
       );
 
+  /// بعد ما التنزيل يخلص: لو المستخدم اختار ترجمة، بنجيب ملفها من نفس
+  /// الاستخراج اللي جاب الجودات، ونحطه جنب الفيديو في Movies/Safi.
+  ///
+  /// مفيش أي نداء للمحرك هنا: الرابط هو رابط الترجمة اللي رجع مع الفيديو.
+  Future<void> _saveSubtitleSidecar(DownloadItem item) async {
+    final track = item.subtitle;
+    final url = track?.url;
+    if (track == null || url == null || url.isEmpty) return;
+    if (item.subtitlePath != null) return;
+    final client = HttpClient();
+    try {
+      final request = await client.getUrl(Uri.parse(url));
+      final response = await request.close();
+      if (response.statusCode != 200) return;
+      final text = await response.transform(utf8.decoder).join();
+      if (text.trim().isEmpty) return;
+      final temp = File('${Directory.systemTemp.path}/${subtitleFileName(item.title, track.code)}');
+      await temp.writeAsString(text, flush: true);
+      final saved = await _service.publishSubtitle(path: temp.path);
+      if (!mounted) return;
+      if (saved == null || saved.isEmpty) {
+        _snack('الترجمة نزلت بس ماقدرتش أحطها جنب الفيديو.');
+        return;
+      }
+      setState(() => item.subtitlePath = saved);
+      _persistHistory();
+    } catch (_) {
+      // الترجمة مش أساسية: الفيديو اتحفظ عادي، ومفيش أي رسالة تقول إنه فشل.
+    } finally {
+      client.close();
+    }
+  }
+
   void _onProgress(Map<String, dynamic> event) {
     // تحديث قايمة الجودات: عميل تاني رجّع صورة أكمل من اللي اتعرضت.
     if (event['type'] == 'formats') {
@@ -465,6 +513,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         if (files is List && files.isNotEmpty && files.first is String) {
           item.savedPath = files.first as String;
         }
+        // الترجمة اللي اتطلبت مع التنزيل بتتحط جنب الملف بعد ما يخلص.
+        unawaited(_saveSubtitleSidecar(item));
       } else if (status == 'error') {
         item.updatingEngine = false;
         item.merging = false;
@@ -568,7 +618,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         folder: _folder,
         folders: _folders,
         mediaNotifier: _mediaNotifier,
-        onStart: (option, extras) => _enqueuePlaylist(items, option, extras),
+        onStart: (option, extras, subtitle) => _enqueuePlaylist(items, option, extras, subtitle: subtitle),
       );
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return;
@@ -585,6 +635,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     FormatOption option,
     List<DownloadOption> extras, {
     bool switchTab = true,
+    SubtitleTrack? subtitle,
   }) async {
     final effectiveExtras = extras;
     final label = option.kind == FormatKind.audio ? '${option.label} · صوت' : '${option.label} · MP4';
@@ -605,6 +656,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           isAudio: option.kind == FormatKind.audio,
           expectedBytes: option.sizeBytes,
           extras: effectiveExtras,
+          subtitle: subtitle,
         );
         _downloads.add(row);
         created.add(row);
@@ -702,8 +754,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         folder: _folder,
         folders: _folders,
         mediaNotifier: _mediaNotifier,
-        onStart: (option, extras) async {
-          final rows = await _enqueuePlaylist(items, option, extras, switchTab: false);
+        onStart: (option, extras, subtitle) async {
+          final rows = await _enqueuePlaylist(items, option, extras, switchTab: false, subtitle: subtitle);
           created = rows;
           _youtubeBatch
             ..clear()
@@ -728,8 +780,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _snack('النص اللي اتبعت مفيهوش رابط.');
       return;
     }
-    if (UrlValidator.problem(url) != null) {
-      _snack('الرابط اللي اتبعت مش مسموح.');
+    final sharedProblem = UrlValidator.problem(url);
+    if (sharedProblem != null) {
+      // نفس كلام مسار اللصق: الموقع المرفوض بيتقال اسمه، والباقي بيقول السبب.
+      _snack(sharedProblem);
       return;
     }
     _setUrl(url);
@@ -857,7 +911,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _startDownload(FormatOption option, List<DownloadOption> extras) async {
+  Future<void> _startDownload(FormatOption option, List<DownloadOption> extras, SubtitleTrack? subtitle) async {
     final media = _media;
     if (media == null) return;
 
@@ -889,6 +943,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       isAudio: option.kind == FormatKind.audio,
       expectedBytes: option.sizeBytes,
       extras: effectiveExtras,
+      subtitle: subtitle,
     );
     // العنصر بيتضاف في آخر القائمة، فترتيب القائمة هو ترتيب الطابور.
     setState(() => _downloads.add(item));

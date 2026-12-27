@@ -1,0 +1,147 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:safi_app/format_utils.dart';
+import 'package:safi_app/models/models.dart';
+import 'package:safi_app/services/subtitles.dart';
+import 'package:safi_app/services/ytdlp_service.dart';
+import 'package:safi_app/widgets/format_sheet.dart';
+
+MediaInfo _media({bool withSubtitles = true}) => MediaInfo(
+      title: 'فيديو تجربة',
+      uploader: 'قناة',
+      source: 'youtube',
+      durationSeconds: 125,
+      formats: const <FormatOption>[
+        FormatOption(id: 'a', label: '720p', sub: 'MP4', kind: FormatKind.video, height: 720, formatId: '22'),
+      ],
+      subtitles: withSubtitles
+          ? const <SubtitleTrack>[
+              SubtitleTrack(code: 'ar', name: 'العربية'),
+              SubtitleTrack(code: 'en', name: 'English', auto: true),
+            ]
+          : const <SubtitleTrack>[],
+    );
+
+void main() {
+  group('اسم ملف الترجمة', () {
+    test('الاسم واللغة والامتداد', () {
+      expect(subtitleFileName('فيديو تجربة', 'ar'), 'فيديو تجربة.ar.vtt');
+    });
+
+    test('أي حرف يقدر يخرج الملف بره المجلد بيتشال', () {
+      final name = subtitleFileName('a/b\\c:d*e?f"g<h>i|j', 'ar');
+      expect(name.contains('/'), isFalse);
+      expect(name.contains('\\'), isFalse);
+      expect(name.contains(':'), isFalse);
+      expect(name.endsWith('.ar.vtt'), isTrue);
+    });
+
+    test('عنوان فاضي أو لغة غريبة', () {
+      expect(subtitleFileName('   ', 'ar'), 'safi.ar.vtt');
+      expect(subtitleFileName('x', ''), 'x.vtt');
+      expect(subtitleFileName('x', 'a b!'), 'x.ab.vtt');
+    });
+  });
+
+  test('الترجمة المختارة بتتحفظ مع العنصر وبترجع زي ما هي', () {
+    final item = DownloadItem(
+      id: 'x',
+      title: 'فيديو',
+      label: '720p · MP4',
+      phase: DownloadPhase.done,
+      subtitle: const SubtitleTrack(code: 'ar', name: 'العربية', url: 'https://example.com/ar.vtt'),
+      subtitlePath: 'Movies/Safi/فيديو.ar.vtt',
+    );
+    final restored = DownloadItem.fromJson(item.toJson());
+    expect(restored.subtitle?.code, 'ar');
+    expect(restored.subtitle?.url, 'https://example.com/ar.vtt');
+    expect(restored.subtitlePath, 'Movies/Safi/فيديو.ar.vtt');
+  });
+
+  test('عنصر من غير ترجمة بيرجع من غير ترجمة', () {
+    final restored = DownloadItem.fromJson(
+      DownloadItem(id: 'y', title: 't', label: 'l', phase: DownloadPhase.done).toJson(),
+    );
+    expect(restored.subtitle, isNull);
+    expect(restored.subtitlePath, isNull);
+  });
+
+  testWidgets('شيت الجودة فيه صف ترجمة بيعرض اللغات اللي في نفس الاستخراج', (tester) async {
+    SubtitleTrack? chosen;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => showFormatSheet(
+                    context: context,
+                    media: _media(),
+                    folder: 'Movies/Safi',
+                    folders: SaveFolders.fallback,
+                    onStart: (option, extras, subtitle) => chosen = subtitle,
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('الترجمة'), findsOneWidget);
+    expect(find.text('بدون'), findsOneWidget);
+
+    await tester.tap(find.text('الترجمة'));
+    await tester.pumpAndSettle();
+    expect(find.text('العربية'), findsOneWidget);
+    expect(find.text('English · تلقائي'), findsOneWidget);
+
+    await tester.tap(find.text('العربية'));
+    await tester.pumpAndSettle();
+    // الاختيار ظهر على الصف بدل «بدون».
+    expect(find.text('بدون'), findsNothing);
+
+    await tester.tap(find.textContaining('تنزيل · '));
+    await tester.pumpAndSettle();
+    expect(chosen?.code, 'ar');
+  });
+
+  testWidgets('فيديو من غير ترجمة: الصف موجود وبيقول الحقيقة', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => showFormatSheet(
+                    context: context,
+                    media: _media(withSubtitles: false),
+                    folder: 'Movies/Safi',
+                    folders: SaveFolders.fallback,
+                    onStart: (option, extras, subtitle) {},
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('الترجمة'));
+    await tester.pumpAndSettle();
+    expect(find.text('الفيديو ده مفيهوش ترجمة.'), findsOneWidget);
+  });
+}

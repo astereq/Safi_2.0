@@ -40,3 +40,44 @@ String shortenFolder(String path) {
   if (parts.length < 2) return path;
   return '…/${parts[parts.length - 1]}';
 }
+
+/// جودة التنزيل في جملة واحدة تتحط على الصف بعد ما يخلص:
+/// «نزل بجودة 1080p» للفيديو، و«نزل صوت 128kbps» للصوت.
+///
+/// بترجّع null لو مفيش أي معلومة جودة (سجل قديم من غير حقول)، عشان الصف
+/// مايقولش حاجة مش عارفها.
+String? downloadedQualityLine({
+  required bool isAudio,
+  int? height,
+  String? label,
+  String? audioQuality,
+}) {
+  final raw = (label ?? '').trim();
+  // اللابل في التطبيق زي «1080p · MP4» أو «128kbps · صوت».
+  final first = raw.isEmpty ? '' : raw.split('·').first.trim();
+  if (isAudio) {
+    final quality = (audioQuality ?? '').trim().isNotEmpty ? audioQuality!.trim() : first;
+    if (quality.isEmpty) return 'نزل صوت';
+    return 'نزل صوت $quality';
+  }
+  final pixels = height;
+  if (pixels != null && pixels > 0) return 'نزل بجودة ${pixels}p';
+  if (first.isEmpty) return null;
+  return 'نزل بجودة $first';
+}
+
+/// اسم ملف الترجمة اللي بيتحط جنب الفيديو: `<اسم الفيديو>.<اللغة>.vtt`.
+///
+/// الاسم بيتنضّف من أي حرف يقدر يخرج الملف بره المجلد، واللغة بتتنضّف لنفس
+/// السبب. الاسم الطويل بيتقصّ عشان المسار الكامل يفضل معقول.
+String subtitleFileName(String title, String code) {
+  final cleaned = title
+      .replaceAll(RegExp(r'[\\/:*?"<>|\u0000-\u001F]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final stem = cleaned.isEmpty
+      ? 'safi'
+      : (cleaned.length > 80 ? cleaned.substring(0, 80).trim() : cleaned);
+  final lang = code.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]'), '');
+  return lang.isEmpty ? '$stem.vtt' : '$stem.$lang.vtt';
+}
