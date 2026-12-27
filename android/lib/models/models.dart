@@ -37,6 +37,7 @@ class MediaInfo {
     this.thumbnailUrl,
     this.formats = const [],
     this.isDemo = false,
+    this.limited = false,
   });
 
   final String title;
@@ -46,27 +47,10 @@ class MediaInfo {
   final String? thumbnailUrl;
   final List<FormatOption> formats;
   final bool isDemo;
-}
 
-/// لغة ترجمة موجودة فعلًا للرابط ده، زي ما المحرك رجّعها.
-class SubtitleLanguage {
-  const SubtitleLanguage({required this.code, required this.name, this.auto = false});
-
-  final String code;
-  final String name;
-  final bool auto;
-
-  String get label => auto ? '$name · تلقائي' : name;
-
-  factory SubtitleLanguage.fromMap(Map<String, dynamic> map) {
-    final code = (map['code'] ?? '').toString();
-    final name = (map['name'] ?? '').toString();
-    return SubtitleLanguage(
-      code: code,
-      name: name.isEmpty ? code : name,
-      auto: map['auto'] == true,
-    );
-  }
+  /// يوتيوب رجّع قايمة جودات قصيرة للفيديو ده (استخراج محدود). التنزيل
+  /// شغال، بس القايمة أقصر من المعتاد وده بيبان للمستخدم بصراحة.
+  final bool limited;
 }
 
 /// حالة التنزيل. `queued` و`paused` اتضافوا مع الطابور، والقراءة من السجل
@@ -95,8 +79,6 @@ class DownloadItem {
     this.expectedBytes,
     this.stagingKey,
     this.extras = const <DownloadOption>[],
-    this.subtitleState,
-    this.subtitlePath,
   });
 
   String id;
@@ -131,10 +113,8 @@ class DownloadItem {
   /// حالة الترجمة بعد ما التنزيل يخلص: null (مطلبتش)، أو 'manual'
   /// (ترجمة منشورة)، أو 'auto' (ترجمة يوتيوب التلقائية)، أو 'none' (مطلوبة
   /// ومفيش).
-  String? subtitleState;
 
   /// مسار ملف الترجمة اللي نزل، لو فيه.
-  String? subtitlePath;
 
   /// التنزيل خلص والمحرك بيدمج الصورة والصوت دلوقتي (مش بيتحفظ في السجل).
   bool merging = false;
@@ -195,8 +175,6 @@ class DownloadItem {
         'expectedBytes': expectedBytes,
         'stagingKey': stagingKey,
         'extras': extras.map((option) => option.toJson()).toList(),
-        'subtitleState': subtitleState,
-        'subtitlePath': subtitlePath,
       };
 
   /// قراءة متسامحة: أي حقل ناقص أو نوعه غلط بياخد قيمة افتراضية بدل ما
@@ -239,8 +217,6 @@ class DownloadItem {
               .whereType<DownloadOption>()
               .toList()
           : const <DownloadOption>[],
-      subtitleState: json['subtitleState'] is String ? json['subtitleState'] as String : null,
-      subtitlePath: json['subtitlePath'] is String ? json['subtitlePath'] as String : null,
     );
   }
 
@@ -369,7 +345,6 @@ class AppSettings {
     this.clipboardDetection = true,
     this.concurrency = 1,
     // لغة الترجمة المختارة مرة واحدة من الإعدادات: 'none' يعني بدون.
-    this.subtitleLanguage = 'none',
     this.revision = currentRevision,
   });
 
@@ -382,7 +357,6 @@ class AppSettings {
   final int concurrency;
 
   /// لغة الترجمة الافتراضية: none / arabic / english / auto.
-  final String subtitleLanguage;
 
   /// رقم شكل الإعدادات المحفوظة. بيزيد لما بنغيّر قيمة افتراضية، عشان
   /// الأجهزة اللي عندها إعدادات قديمة تاخد التغيير مرة واحدة بس، وبعدها
@@ -396,7 +370,6 @@ class AppSettings {
     bool? wifiOnly,
     bool? clipboardDetection,
     int? concurrency,
-    String? subtitleLanguage,
     int? revision,
   }) {
     return AppSettings(
@@ -405,7 +378,6 @@ class AppSettings {
       wifiOnly: wifiOnly ?? this.wifiOnly,
       clipboardDetection: clipboardDetection ?? this.clipboardDetection,
       concurrency: concurrency ?? this.concurrency,
-      subtitleLanguage: subtitleLanguage ?? this.subtitleLanguage,
       revision: revision ?? this.revision,
     );
   }
@@ -416,7 +388,6 @@ class AppSettings {
         'wifiOnly': wifiOnly,
         'clipboardDetection': clipboardDetection,
         'concurrency': concurrency,
-        'subtitleLanguage': subtitleLanguage,
         'revision': revision,
       };
 
@@ -440,9 +411,6 @@ class AppSettings {
       concurrency: json['concurrency'] is num
           ? (json['concurrency'] as num).toInt().clamp(1, 5)
           : defaults.concurrency,
-      subtitleLanguage: json['subtitleLanguage'] is String
-          ? json['subtitleLanguage'] as String
-          : defaults.subtitleLanguage,
       revision: AppSettings.currentRevision,
     );
   }

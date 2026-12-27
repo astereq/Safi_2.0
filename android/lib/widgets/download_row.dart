@@ -163,8 +163,8 @@ class DownloadRow extends StatelessWidget {
             const SizedBox(width: 7),
             Expanded(
               child: Text(
-                _subtitle(),
-                maxLines: _subtitleLines,
+                _statusLine(),
+                maxLines: _statusLines,
                 overflow: TextOverflow.ellipsis,
                 style: SafiText.meta.copyWith(color: failed ? const Color(0xFFE8A0A0) : SafiColors.muted),
               ),
@@ -337,39 +337,10 @@ class DownloadRow extends StatelessWidget {
     );
   }
 
-  /// سطر الترجمة في العنصر اللي خلص: نزلت، ولا تلقائية، ولا مفيش.
-  String _subtitleNote() {
-    final lang = _subtitleLang();
-    if (lang == null) return '';
-    return switch (item.subtitleState) {
-      'manual' => ' · ترجمة $lang',
-      'auto' => ' · ترجمة تلقائية من يوتيوب',
-      'embedded' => ' · الترجمة جوّه الفيديو',
-      _ => '',
-    };
-  }
-
-  /// اسم اللغة المطلوبة من الخيارات، أو null لو مفيش ترجمة مطلوبة.
-  String? _subtitleLang() {
-    for (final option in item.extras) {
-      if (option.key != '--sub-langs') continue;
-      final value = option.value ?? '';
-      if (value.isEmpty) return null;
-      return switch (value) {
-        'ar.*' => 'عربي',
-        'en.*' => 'إنجليزي',
-        'ar.*,en.*' => 'عربي أو إنجليزي',
-        _ => 'الترجمة',
-      };
-    }
-    return null;
-  }
-
-  /// سطر الحالة بياخد سطرين لما يكون ملاحظة (جودة أقل، تحديث المحرك، مفيش
-  /// ترجمة)، عشان الجملة ماتتقصّش وهي أهم حاجة المستخدم محتاج يقراها.
-  int get _subtitleLines {
-    if (item.phase == DownloadPhase.done &&
-        (item.lowerQuality || item.subtitleState == 'none')) {
+  /// سطر الحالة بياخد سطرين لما يكون ملاحظة (جودة أقل، تحديث المحرك)، عشان
+  /// الجملة ماتتقصّش وهي أهم حاجة المستخدم محتاج يقراها.
+  int get _statusLines {
+    if (item.phase == DownloadPhase.done && item.lowerQuality) {
       return 2;
     }
     if (item.phase == DownloadPhase.running && (item.updatingEngine || item.merging)) {
@@ -378,7 +349,7 @@ class DownloadRow extends StatelessWidget {
     return 1;
   }
 
-  String _subtitle() {
+  String _statusLine() {
     switch (item.phase) {
       case DownloadPhase.queued:
         if (item.retrying) return 'بيحاول تاني…';
@@ -398,12 +369,8 @@ class DownloadRow extends StatelessWidget {
         if (item.isDemo) parts.add('عرض');
         return parts.join(' · ');
       case DownloadPhase.done:
-        if (item.subtitleState == 'none') {
-          final lang = _subtitleLang();
-          if (lang != null) return 'مفيش ترجمة $lang للفيديو ده';
-        }
         if (item.lowerQuality) return 'نزل بجودة أقل لأن الدمج مش متاح';
-        return 'محفوظ في مجلد Safi${_subtitleNote()}';
+        return 'محفوظ في مجلد Safi';
       case DownloadPhase.failed:
         // الجملة الودّية في الصندوق تحت هي كل اللي المستخدم بيشوفه؛
         // مفيش سطر تاني يقول نفس الحاجة بشكل تقني.

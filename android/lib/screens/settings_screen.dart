@@ -19,8 +19,6 @@ class SettingsScreen extends StatelessWidget {
     required this.onConcurrency,
     required this.clipboardDetection,
     required this.onClipboardDetection,
-    required this.subtitleChoice,
-    required this.onSubtitleChoice,
     required this.onWifiOnly,
     required this.onDefaultQuality,
     required this.onClearHistory,
@@ -50,8 +48,6 @@ class SettingsScreen extends StatelessWidget {
   final int concurrency;
   final ValueChanged<int> onConcurrency;
   final bool clipboardDetection;
-  final SubtitleChoice subtitleChoice;
-  final ValueChanged<SubtitleChoice> onSubtitleChoice;
   final ValueChanged<bool> onClipboardDetection;
   final ValueChanged<bool> onWifiOnly;
   final ValueChanged<String> onDefaultQuality;

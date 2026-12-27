@@ -122,26 +122,6 @@ class YtdlpService {
     }
   }
 
-  /// لغات الترجمة الموجودة فعلًا للرابط ده. بتتنادى وقت ما المستخدم يفتح
-  /// اختيار الترجمة بس، مش مع كل فحص، عشان الفحص يفضل سريع.
-  Future<List<SubtitleLanguage>> subtitleLanguages(String url) async {
-    try {
-      final raw = await _channel.invokeListMethod<dynamic>('subtitles', {'url': url});
-      if (raw == null) {
-        throw const YtdlpUnavailable('مفيش رد من المحرك عن لغات الترجمة.');
-      }
-      return raw
-          .whereType<Map>()
-          .map((entry) => SubtitleLanguage.fromMap(Map<String, dynamic>.from(entry)))
-          .where((lang) => lang.code.isNotEmpty)
-          .toList();
-    } on MissingPluginException {
-      throw const YtdlpUnavailable('المحرك غير موصول في هذا البناء.');
-    } on PlatformException catch (error) {
-      throw YtdlpUnavailable(error.message ?? 'مش عارف أقرا لغات الترجمة للرابط ده.');
-    }
-  }
-
   Future<String> startDownload({
     required String url,
     required FormatOption option,
@@ -151,7 +131,6 @@ class YtdlpService {
     String? stagingKey,
     bool resume = false,
     List<DownloadOption> extras = const <DownloadOption>[],
-    bool subtitleAuto = false,
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
@@ -169,7 +148,6 @@ class YtdlpService {
         'stagingKey': stagingKey,
         'resume': resume,
         'extraOptions': extras.map((option) => option.toJson()).toList(),
-        'subtitleAuto': subtitleAuto,
       });
       return jobId ?? 'job-unknown';
     } on MissingPluginException {
@@ -470,6 +448,7 @@ class YtdlpService {
       durationSeconds: (raw['durationSeconds'] as num?)?.toInt() ?? 0,
       thumbnailUrl: raw['thumbnailUrl'] as String?,
       formats: formats,
+      limited: raw['limited'] == true,
     );
   }
 

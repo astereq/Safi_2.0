@@ -18,8 +18,6 @@ SettingsScreen _settings() => SettingsScreen(
       onConcurrency: (_) {},
       clipboardDetection: false,
       onClipboardDetection: (_) {},
-      subtitleChoice: SubtitleChoice.none,
-      onSubtitleChoice: (_) {},
       onWifiOnly: (_) {},
       onDefaultQuality: (_) {},
       onClearHistory: () {},

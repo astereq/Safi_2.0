@@ -72,6 +72,10 @@ class YtdlpPlugin(
     /// نتيجة آخر فحص (probe) للنص اللي في التقرير التشخيصي.
     @Volatile
     private var lastProbeReport: String = ""
+    // عملاء يوتيوب بالترتيب. الفاضي معناه إعدادات المكتبة الافتراضية، وبعده
+    // عملاء تانية لحد ما واحد يرجع قايمة جودات كاملة بأحجامها.
+    private val clientOrder = listOf("", "tv", "web_safari", "android_vr")
+    private val infoCache = java.util.concurrent.ConcurrentHashMap<String, Pair<JSONObject, String>>()
 
     /// آخر محاولة تنزيل: المرحلة اللي وقفت عندها، الـselector اللي اتستخدم،
     /// والخطأ الخام. صفحة الأدمن هي اللي بتقرا التلاتة دول.
@@ -99,10 +103,6 @@ class YtdlpPlugin(
 
         /// الخيارات الإضافية المسموحة. أي مفتاح تاني بيتجاهل.
         val allowedExtraOptions = setOf(
-            "--write-subs",
-            "--write-auto-subs",
-            "--sub-langs",
-            "--embed-subs",
             "--download-sections",
             "--force-keyframes-at-cuts",
         )
@@ -132,7 +132,6 @@ class YtdlpPlugin(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "probe" -> probe(call, result)
-            "subtitles" -> subtitleLanguages(call, result)
             "download" -> download(call, result)
             "cancel" -> cancel(call.argument<String>("jobId"), result)
             "pause" -> pause(call.argument<String>("jobId"), result)
@@ -824,6 +823,210 @@ class YtdlpPlugin(
         return File(movies, "Safi").apply { mkdirs() }
     }
 
+    /**
+     * نفس الطلب اللي مسار التنزيل بيستخدمه: نفس الرابط، ونفس الخيارات
+     * الأساسية. الفحص والترجمة لازم يشوفوا نفس اللي التنزيل بيشوفه، وإلا
+     * الفحص بيرجع ناقص والتنزيل بيشتغل على نفس الفيديو.
+     */
+    private fun baseRequest(target: String): YoutubeDLRequest {
+        val request = YoutubeDLRequest(target)
+        request.addOption("--no-playlist")
+        return request
+    }
+
+    /**
+     * بيانات الفيديو من المحرك نفسه (JSON). المحاولة التانية جوّه الفحص،
+     * عشان أول فشل شبكة عابر مايوصلش للمستخدم.
+     */
+    private fun dumpJson(target: String, client: String = "", attempts: Int = 2): JSONObject {
+        var lastError: Throwable? = null
+        for (attempt in 0 until attempts) {
+            try {
+                val request = baseRequest(target)
+                request.addOption("--skip-download")
+                request.addOption("--dump-json")
+                // عميل محدّد: نفس الفيديو من عميل تاني، عشان لو واحد رجّع
+                // قايمة جودات ناقصة نجرب اللي بعده.
+                if (client.isNotEmpty()) {
+                    request.addOption("--extractor-args", "youtube:player_client=$client")
+                }
+                val run = YoutubeDL.getInstance().execute(request)
+                val text = run.out.trim()
+                if (text.isEmpty()) {
+                    throw IllegalStateException("مفيش رد من المحرك.")
+                }
+                return JSONObject(text)
+            } catch (error: Throwable) {
+                lastError = error
+                lastProbeReport += "\n" + (client.ifEmpty { "default" }) + " attempt " + (attempt + 1) +
+                    " failed: " + error.javaClass.simpleName + ": " + (error.message ?: "").take(1200)
+                if (attempt == 0 && attempts > 1) {
+                    try {
+                        Thread.sleep(1200)
+                    } catch (t: InterruptedException) {
+                        // بنكمل على طول.
+                    }
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("مفيش رد من المحرك.")
+    }
+
+    /**
+     * الاستخراج رجّع صورة كاملة للفيديو؟ قايمة قصيرة أو أحجام مجهولة كلها
+     * معناها إن العميل ده شايف الفيديو ناقص، فبنجرب العميل اللي بعده.
+     */
+    private fun richEnough(root: JSONObject): Boolean {
+        val formats = root.optJSONArray("formats") ?: return false
+        var heights = 0
+        var sized = 0
+        for (index in 0 until formats.length()) {
+            val format = formats.optJSONObject(index) ?: continue
+            if (format.optInt("height", 0) > 0) heights++
+            val size = maxOf(format.optLong("filesize", -1L), format.optLong("filesize_approx", -1L))
+            if (size > 0) sized++
+        }
+        return heights >= 4 || sized >= 2
+    }
+
+    /**
+     * بيجرّب عملاء يوتيوب بالترتيب وبياخد أول واحد بيرجّع قايمة كاملة.
+     * الفحص والترجمة والجودات كلهم بيقروا من نفس النتيجة دي (ومحفوظة في
+     * الكاش)، فمستحيل الفحص يشوف حاجة والتنزيل يشوف حاجة تانية.
+     */
+    private fun resolveInfo(target: String): Pair<JSONObject, String> {
+        infoCache[target]?.let { return it }
+        var fallback: Pair<JSONObject, String>? = null
+        var lastError: Throwable? = null
+        for (client in clientOrder) {
+            try {
+                val root = dumpJson(target, client, attempts = if (client.isEmpty()) 2 else 1)
+                val pair = root to client.ifEmpty { "default" }
+                if (richEnough(root)) {
+                    if (infoCache.size > 20) infoCache.clear()
+                    infoCache[target] = pair
+                    lastProbeReport += "\nresolved with client=" + pair.second
+                    return pair
+                }
+                if (fallback == null) fallback = pair
+            } catch (error: Throwable) {
+                lastError = error
+            }
+        }
+        val degraded = fallback ?: throw (lastError ?: IllegalStateException("مفيش رد من المحرك."))
+        if (infoCache.size > 20) infoCache.clear()
+        infoCache[target] = degraded
+        lastProbeReport += "\nall clients degraded, using client=" + degraded.second
+        return degraded
+    }
+
+    /// قايمة الجودات من JSON المحرك: نفس المنطق القديم بس على البيانات الخام،
+    /// والأحجام الحقيقية بتيجي من نفس الاستخراج اللي التنزيل بيستخدمه.
+    private fun formatsFromJson(root: JSONObject): List<Map<String, Any?>> {
+        val formats = mutableListOf<Map<String, Any?>>()
+        val array = root.optJSONArray("formats") ?: JSONArray()
+        val all = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+        val duration = root.optDouble("duration", 0.0)
+
+        fun hasAudio(f: JSONObject): Boolean {
+            val codec = f.optString("acodec")
+            return codec.isNotEmpty() && codec != "none"
+        }
+
+        fun sizeOf(f: JSONObject): Long? {
+            val exact = f.optLong("filesize", -1L)
+            if (exact > 0) return exact
+            val approx = f.optLong("filesize_approx", -1L)
+            return if (approx > 0) approx else null
+        }
+
+        fun videoScore(f: JSONObject): Double =
+            f.optDouble("tbr", 0.0) + if (hasAudio(f)) 0.5 else 0.0
+
+        val video = all
+            .filter { it.optInt("height", 0) > 0 && it.optString("vcodec").let { v -> v.isNotEmpty() && v != "none" } }
+            .groupBy { it.optInt("height") }
+            .mapNotNull { (height, list) ->
+                val progressive = list.filter { hasAudio(it) }.maxByOrNull { videoScore(it) }
+                if (height <= 480 && progressive != null) progressive
+                else list.maxByOrNull { videoScore(it) }
+            }
+            .sortedByDescending { it.optInt("height") }
+
+        for (format in video.take(8)) {
+            val height = format.optInt("height")
+            val size = sizeOf(format)
+            val parts = mutableListOf("${height}p")
+            if (size != null) parts.add(formatSize(size))
+            val fps = format.optInt("fps", 0)
+            if (fps > 0) parts.add("$fps إطار/ث")
+            val codec = format.optString("vcodec")
+            if (codec.isNotEmpty() && codec != "none") parts.add(codec)
+            formats.add(
+                mapOf(
+                    "id" to format.optString("format_id").ifEmpty { height.toString() },
+                    "label" to "${height}p",
+                    "sub" to parts.joinToString(" · "),
+                    "kind" to "video",
+                    "height" to height,
+                    "formatId" to format.optString("format_id"),
+                    "fps" to fps,
+                    "vcodec" to codec,
+                    "acodec" to format.optString("acodec"),
+                    "hasAudio" to hasAudio(format),
+                    "sizeBytes" to size,
+                )
+            )
+        }
+
+        val bestAudio = all
+            .filter {
+                it.optString("vcodec").let { v -> v.isEmpty() || v == "none" } &&
+                    it.optString("acodec").let { a -> a.isNotEmpty() && a != "none" }
+            }
+            .maxByOrNull { it.optDouble("abr", it.optDouble("tbr", 0.0)) }
+        val realAudioSize = bestAudio?.let { sizeOf(it) }
+
+        formats.add(
+            mapOf(
+                "id" to "m4a",
+                "label" to "M4A",
+                "sub" to buildString {
+                    append("بدون تحويل")
+                    if (realAudioSize != null) {
+                        append(" · ")
+                        append(formatSize(realAudioSize))
+                    }
+                },
+                "kind" to "audio",
+                "sizeBytes" to realAudioSize,
+                "audioFormat" to "m4a",
+                "audioQuality" to "0",
+            )
+        )
+
+        val mp3 = listOf(
+            Triple("MP3 320", "320", 320_000),
+            Triple("MP3 192", "192", 192_000),
+            Triple("MP3 128", "128", 128_000),
+        )
+        for ((label, quality, kbps) in mp3) {
+            val estimated = if (duration > 0) ((kbps / 8) * duration).toLong() else null
+            formats.add(
+                mapOf(
+                    "id" to "mp3-$quality",
+                    "label" to label,
+                    "sub" to if (estimated != null) "تقديري · ${formatSize(estimated)}" else "تحويل",
+                    "kind" to "audio",
+                    "sizeBytes" to estimated,
+                    "audioFormat" to "mp3",
+                    "audioQuality" to quality,
+                )
+            )
+        }
+        return formats
+    }
+
     private fun probe(call: MethodCall, result: MethodChannel.Result) {
         val target = try {
             UrlValidator.check(call.argument<String>("url"))
@@ -834,18 +1037,46 @@ class YtdlpPlugin(
         worker.execute {
             try {
                 ensureInit()
-                @Suppress("DEPRECATION")
-                val info = YoutubeDL.getInstance().getInfo(target)
-                val payload = mapOf(
-                    "title" to (info.title ?: "بدون عنوان"),
-                    "uploader" to (info.uploader ?: ""),
-                    "source" to (info.extractor ?: ""),
-                    "durationSeconds" to info.duration,
-                    "thumbnailUrl" to info.thumbnail,
-                    "formats" to buildFormats(info),
-                )
-                lastProbeReport = "probe ok: title=" + (info.title ?: "") +
-                    " formats=" + (info.formats?.size ?: 0)
+                val resolved = try {
+                    resolveInfo(target)
+                } catch (error: Throwable) {
+                    lastProbeReport = "resolve failed: " + error.javaClass.simpleName + ": " +
+                        (error.message ?: "").take(2000)
+                    null
+                }
+                val payload: Map<String, Any?>
+                if (resolved != null) {
+                    val root = resolved.first
+                    val client = resolved.second
+                    val limited = !richEnough(root)
+                    val jsonFormats = root.optJSONArray("formats")?.length() ?: 0
+                    lastProbeReport = "probe json: client=" + client + " formats=" + jsonFormats +
+                        " limited=" + limited
+                    payload = mapOf(
+                        "title" to root.optString("title").ifEmpty { "بدون عنوان" },
+                        "uploader" to root.optString("uploader"),
+                        "source" to root.optString("extractor"),
+                        "durationSeconds" to root.optLong("duration", 0L),
+                        "thumbnailUrl" to root.optString("thumbnail"),
+                        "formats" to formatsFromJson(root),
+                        "limited" to limited,
+                        "client" to client,
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    val info = YoutubeDL.getInstance().getInfo(target)
+                    lastProbeReport = "probe fallback getInfo: formats=" + (info.formats?.size ?: 0)
+                    payload = mapOf(
+                        "title" to (info.title ?: "بدون عنوان"),
+                        "uploader" to (info.uploader ?: ""),
+                        "source" to (info.extractor ?: ""),
+                        "durationSeconds" to info.duration,
+                        "thumbnailUrl" to info.thumbnail,
+                        "formats" to buildFormats(info),
+                        "limited" to ((info.formats?.size ?: 0) <= 3),
+                        "client" to "library",
+                    )
+                }
                 mainHandler.post { result.success(payload) }
             } catch (error: Throwable) {
                 // Throwable وليس Exception: لو مكتبة المحرك الأصلية فشلت في التحميل
@@ -861,82 +1092,6 @@ class YtdlpPlugin(
                 }
             }
         }
-    }
-
-    /**
-     * لغات الترجمة الموجودة فعلًا للرابط ده. بتتنادى وقت ما المستخدم يفتح
-     * اختيار الترجمة بس. المكتبة مابتعرّضش الترجمات في VideoInfo، فبنقرا
-     * JSON المحرك نفسه ونطلّع مفاتيح `subtitles` و`automatic_captions`.
-     */
-    private fun subtitleLanguages(call: MethodCall, result: MethodChannel.Result) {
-        val target = try {
-            UrlValidator.check(call.argument<String>("url"))
-        } catch (error: IllegalArgumentException) {
-            result.error("BAD_URL", error.message, null)
-            return
-        }
-        worker.execute {
-            try {
-                ensureInit()
-                val request = YoutubeDLRequest(target)
-                request.addOption("--skip-download")
-                request.addOption("--dump-json")
-                request.addOption("--no-playlist")
-                val run = YoutubeDL.getInstance().execute(request)
-                val text = run.out.trim()
-                if (text.isEmpty()) {
-                    throw IllegalStateException("مفيش رد من المحرك عن لغات الترجمة.")
-                }
-                val root = JSONObject(text)
-                val found = mutableListOf<Map<String, Any?>>()
-                val seen = mutableSetOf<String>()
-                fun collect(source: JSONObject?, automatic: Boolean) {
-                    if (source == null) return
-                    val keys = source.keys()
-                    while (keys.hasNext()) {
-                        val code = keys.next()
-                        if (code.isNullOrBlank() || !seen.add(code)) continue
-                        val list = source.optJSONArray(code)
-                        val name = list?.optJSONObject(0)?.optString("name").orEmpty()
-                        found.add(
-                            mapOf(
-                                "code" to code,
-                                "name" to name.ifBlank { code },
-                                "auto" to automatic,
-                            )
-                        )
-                    }
-                }
-                collect(root.optJSONObject("subtitles"), false)
-                collect(root.optJSONObject("automatic_captions"), true)
-                // العربي والإنجليزي الأول، وبعدهم الباقي، عشان القايمة تبدأ باللي بيتطلب.
-                val ordered = found.sortedWith(
-                    compareBy(
-                        { priority(it["code"] as String) },
-                        { it["code"] as String },
-                    )
-                )
-                lastProbeReport = "subtitles ok: " + ordered.size
-                mainHandler.post { result.success(ordered) }
-            } catch (error: Throwable) {
-                lastProbeReport = "subtitles FAILED: " + error.javaClass.name + ": " +
-                    (error.message ?: "").take(2000)
-                mainHandler.post {
-                    result.error(
-                        "SUBS_FAILED",
-                        "مش عارف أقرا لغات الترجمة للرابط ده.",
-                        null,
-                    )
-                }
-            }
-        }
-    }
-
-    /// ترتيب اللغات: عربي، إنجليزي، وبعدين أي لغة تانية.
-    private fun priority(code: String): Int = when {
-        code.startsWith("ar") -> 0
-        code.startsWith("en") -> 1
-        else -> 2
     }
 
     /**
@@ -1161,18 +1316,12 @@ class YtdlpPlugin(
                 // بنقراها من نفس الخيارات اللي الواجهة بعتتها، عشان مايبقاش
                 // فيه عقد تاني بين Dart وKotlin.
                 val extraList = call.argument<List<Map<String, String>>>("extraOptions")
-                val subtitleLangs = extraList
-                    ?.firstOrNull { it["key"] == "--sub-langs" }
-                    ?.get("value")
-                    ?.takeIf { it.isNotBlank() }
-                val embedSubs = extraList?.any { it["key"] == "--embed-subs" } == true
-                // المستخدم وافق على الترجمة التلقائية بنفسه من الواجهة.
-                val subtitleAuto = call.argument<Boolean>("subtitleAuto") == true
                 // الستريم المختار جواه صوت خلاص؟ ساعتها مفيش دمج خالص.
                 val formatHasAudio = call.argument<Boolean>("hasAudio") == true
 
                 fun makeRequest(forceSingle: Boolean, outDir: File): YoutubeDLRequest {
-                    val request = YoutubeDLRequest(target)
+                    // نفس الأساس اللي الفحص والترجمة بيستخدموه.
+                    val request = baseRequest(target)
                     request.addOption("-o", File(outDir, "%(title).150B [%(id)s].%(ext)s").absolutePath)
                     request.addOption("--no-playlist")
                     request.addOption("--newline")
@@ -1365,9 +1514,6 @@ class YtdlpPlugin(
                 /// وبتتنشر في المعرض.
                 fun mediaFiles(dir: File): List<File> = stagedFiles(dir).filter { !isSubtitleFile(it) }
 
-                /// ملفات الترجمة بس.
-                fun subtitleFiles(dir: File): List<File> = stagedFiles(dir).filter { isSubtitleFile(it) }
-
                 // الدمج محتاج ffmpeg. لو مش جاهز، بنحاول نفكّه مرة واحدة،
                 // ولو لسه مش جاهز **بننزّل ملف واحد جاهز** بدل ما نفشّل
                 // التنزيل: التنزيل هو الغرض من التطبيق، وجودة أقل أهون من فشل.
@@ -1473,68 +1619,16 @@ class YtdlpPlugin(
 
                 // الترجمة: مفيش أي فحص قبل التنزيل، فالفيديو بينزل على طول.
                 // بعد ما ينزل، لو مطلوب ترجمة ومفيش ملف ترجمة منشور، بنعمل
-                // طلب رخيص (--skip-download) بيجيب الترجمة التلقائية بس،
-                // ومن غير ما ينزّل الفيديو تاني. كده بنقول للمستخدم الحقيقة:
-                // ترجمة منشورة، ولا تلقائية، ولا مفيش.
-                var subtitleState: String? = null
-                var subtitleSource: File? = null
-                if (subtitleLangs != null) {
-                    val found = subtitleFiles(publishFrom).firstOrNull()
-                    if (found != null) {
-                        subtitleState = "manual"
-                        subtitleSource = found
-                    } else if (embedSubs) {
-                        // الترجمة اتحطت جوّه الفيديو، فمفيش ملف منفصل نتأكد منه.
-                        subtitleState = "embedded"
-                    } else {
-                        try {
-                            val autoRequest = YoutubeDLRequest(target)
-                            autoRequest.addOption(
-                                "-o",
-                                File(publishFrom, "%(title).150B [%(id)s].%(ext)s").absolutePath,
-                            )
-                            autoRequest.addOption("--no-playlist")
-                            autoRequest.addOption("--skip-download")
-                            autoRequest.addOption("--write-auto-subs")
-                            autoRequest.addOption("--sub-langs", subtitleLangs)
-                            note("=== subtitle pass (automatic) ===")
-                            val autoResponse = YoutubeDL.getInstance().execute(autoRequest)
-                            note("subtitle pass exitCode: " + autoResponse.exitCode)
-                        } catch (t: Throwable) {
-                            // فشل الترجمة مايفشّلش التنزيل: الفيديو نزل خلاص.
-                            note("subtitle pass failed: " + t.javaClass.name + ": " + t.message)
-                        }
-                        val auto = subtitleFiles(publishFrom).firstOrNull()
-                        if (auto != null) {
-                            subtitleState = "auto"
-                            subtitleSource = auto
-                        } else {
-                            subtitleState = "none"
-                        }
-                    }
-                }
-
                 val published = mutableListOf<String>()
-                val publishedSubtitles = mutableListOf<String>()
                 mediaFiles(publishFrom).forEach { file ->
                     published.add(MediaStoreSaver.publish(context, file, isAudio))
                 }
                 if (published.isEmpty()) {
                     throw firstError ?: IllegalStateException("التنزيل خلص من غير أي ملف.")
                 }
-                subtitleSource?.let { file ->
-                    val saved = try {
-                        MediaStoreSaver.publishSubtitle(context, file)
-                    } catch (t: Throwable) {
-                        note("subtitle publish failed: " + t.javaClass.name + ": " + t.message)
-                        null
-                    }
-                    if (saved != null) publishedSubtitles.add(saved) else subtitleState = "none"
-                }
                 keepStaging = published.any { it.startsWith(staging.absolutePath) }
                 note("staged before publish: " + stagedFiles(publishFrom).joinToString { it.name })
                 note("published: " + published.joinToString(", "))
-                note("subtitles: " + publishedSubtitles.joinToString(", "))
 
                 emit(
                     mapOf(
@@ -1543,8 +1637,6 @@ class YtdlpPlugin(
                         "percent" to 100.0,
                         "files" to published,
                         "lowerQuality" to singleOnly,
-                        "subtitles" to publishedSubtitles,
-                        "subtitleState" to subtitleState,
                     )
                 )
             } catch (error: Throwable) {

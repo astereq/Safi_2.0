@@ -3,44 +3,6 @@ import 'package:safi_app/models/models.dart';
 import 'package:safi_app/services/download_options.dart';
 
 void main() {
-  group('فلاجز الترجمة', () {
-    test('بدون ترجمة مفيش أي فلاج', () {
-      expect(subtitleOptions(SubtitleChoice.none), isEmpty);
-      expect(subtitleOptions(SubtitleChoice.none, embed: true), isEmpty);
-    });
-
-    test('عربي بيطلب الترجمات المنشورة بس، والتلقائية بتيجي في طلب تاني', () {
-      final flags = subtitleOptions(SubtitleChoice.arabic);
-      expect(flags.map((option) => option.key).toList(), [
-        '--write-subs',
-        '--sub-langs',
-      ]);
-      expect(flags.last.value, 'ar.*');
-      // التلقائية مش هنا عن قصد: المحرك بيطلبها لوحده لو مفيش منشورة،
-      // عشان نعرف نقول للمستخدم إن اللي نزل تلقائي.
-      expect(flags.any((option) => option.key == '--write-auto-subs'), isFalse);
-    });
-
-    test('اسم اللغة اللي بيتقال للمستخدم', () {
-      expect(subtitleLanguageName(SubtitleChoice.arabic), 'عربي');
-      expect(subtitleLanguageName(SubtitleChoice.english), 'إنجليزي');
-      expect(subtitleLanguageName(SubtitleChoice.auto), 'عربي أو إنجليزي');
-    });
-
-    test('إنجليزي بيطلب en فقط', () {
-      expect(subtitleOptions(SubtitleChoice.english).last.value, 'en.*');
-    });
-
-    test('تلقائي بيطلب العربي والإنجليزي', () {
-      expect(subtitleOptions(SubtitleChoice.auto).last.value, 'ar.*,en.*');
-    });
-
-    test('التثبيت جوّه الفيديو بيضيف --embed-subs في الآخر', () {
-      final flags = subtitleOptions(SubtitleChoice.arabic, embed: true);
-      expect(flags.map((option) => option.key).toList().last, '--embed-subs');
-      expect(flags.where((option) => option.key == '--embed-subs').length, 1);
-    });
-  });
 
   group('حفظ الخيارات مع العنصر', () {
     test('الخيار بيتحفظ ويتقري زي ما هو', () {
@@ -63,12 +25,15 @@ void main() {
         title: 'فيديو',
         label: '1080p · MP4',
         phase: DownloadPhase.queued,
-        extras: subtitleOptions(SubtitleChoice.auto, embed: true),
+        extras: const <DownloadOption>[
+          DownloadOption('--download-sections', '*1:00-2:00'),
+          DownloadOption('--force-keyframes-at-cuts'),
+        ],
       );
       final back = DownloadItem.fromJson(item.toJson());
-      expect(back.extras.length, 3);
-      expect(back.extras.last.key, '--embed-subs');
-      expect(back.extras[1].value, 'ar.*,en.*');
+      expect(back.extras.length, 2);
+      expect(back.extras.first.key, '--download-sections');
+      expect(back.extras.first.value, '*1:00-2:00');
     });
 
     test('سجل قديم من غير خيارات بيتقري عادي', () {
@@ -166,20 +131,4 @@ void main() {
     });
   });
 
-
-  group('لغة الترجمة من الإعدادات', () {
-    test('القيمة المحفوظة بتتقري صح', () {
-      expect(subtitleChoiceFromSetting('arabic'), SubtitleChoice.arabic);
-      expect(subtitleChoiceFromSetting('english'), SubtitleChoice.english);
-      expect(subtitleChoiceFromSetting('auto'), SubtitleChoice.auto);
-      expect(subtitleChoiceFromSetting('none'), SubtitleChoice.none);
-      expect(subtitleChoiceFromSetting(''), SubtitleChoice.none);
-      expect(subtitleChoiceFromSetting('كلام غريب'), SubtitleChoice.none);
-    });
-
-    test('الاسم اللي بيتحفظ هو اسم الاختيار', () {
-      expect(subtitleSettingValue(SubtitleChoice.arabic), 'arabic');
-      expect(subtitleSettingValue(SubtitleChoice.none), 'none');
-    });
-  });
 }

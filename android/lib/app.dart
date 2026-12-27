@@ -87,7 +87,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   bool _clipboardDetection = true;
 
   /// لغة الترجمة اللي المستخدم اختارها مرة واحدة في الإعدادات.
-  SubtitleChoice _subtitleChoice = SubtitleChoice.none;
   String _defaultQuality = '1080p';
   EngineStatus? _engine;
   String? _lastClipboardUrl;
@@ -196,7 +195,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         _defaultQuality = settings.defaultQuality;
         _wifiOnly = settings.wifiOnly;
         _clipboardDetection = settings.clipboardDetection;
-        _subtitleChoice = subtitleChoiceFromSetting(settings.subtitleLanguage);
         _concurrency = settings.concurrency;
         _queue.limit = settings.concurrency;
         _folders = folders;
@@ -302,7 +300,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         wifiOnly: _wifiOnly,
         clipboardDetection: _clipboardDetection,
         concurrency: _concurrency,
-        subtitleLanguage: subtitleSettingValue(_subtitleChoice),
       ),
     );
   }
@@ -440,17 +437,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         if (files is List && files.isNotEmpty && files.first is String) {
           item.savedPath = files.first as String;
         }
-        // حالة الترجمة اللي المحرك رجّعها: منشورة، تلقائية، أو مفيش.
-        final subtitleState = event['subtitleState'];
-        if (subtitleState is String) {
-          item.subtitleState = subtitleState;
-        } else if (item.extras.any((option) => option.key == '--sub-langs')) {
-          item.subtitleState = 'none';
-        }
-        final subtitles = event['subtitles'];
-        if (subtitles is List && subtitles.isNotEmpty && subtitles.first is String) {
-          item.subtitlePath = subtitles.first as String;
-        }
       } else if (status == 'error') {
         item.updatingEngine = false;
         item.merging = false;
@@ -552,8 +538,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         media: media,
         folder: _folder,
         folders: _folders,
-        subtitleChoice: _subtitleChoice,
-        url: items.first.url,
         onStart: (option, extras) => _enqueuePlaylist(items, option, extras),
       );
     } on YtdlpUnavailable catch (error) {
@@ -655,7 +639,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         media: media,
         folder: _folder,
         folders: _folders,
-        url: items.first.url,
         onStart: (option, extras) async {
           final rows = await _enqueuePlaylist(items, option, extras, switchTab: false);
           created = rows;
@@ -790,7 +773,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       label: option.kind == FormatKind.audio ? '${option.label} · صوت' : '${option.label} · MP4',
       phase: DownloadPhase.queued,
       isDemo: media.isDemo,
-      url: _lastUrl,
       formatId: option.formatId,
       height: option.height,
       kind: option.kind,
@@ -845,7 +827,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         stagingKey: stagingKey,
         resume: resume || (item.stagingKey != null && item.percent > 0),
         extras: item.extras,
-        subtitleAuto: item.extras.any((extra) => extra.key == '--write-auto-subs'),
       );
       if (!mounted) return;
       setState(() => item.id = jobId);
@@ -1050,7 +1031,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       folder: _folder,
       folders: _folders,
       preferAudio: preferAudio,
-      url: _lastUrl,
       onStart: _startDownload,
     );
   }
@@ -1407,11 +1387,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 clipboardDetection: _clipboardDetection,
                 onClipboardDetection: (value) {
                   setState(() => _clipboardDetection = value);
-                  _persistSettings();
-                },
-                subtitleChoice: _subtitleChoice,
-                onSubtitleChoice: (value) {
-                  setState(() => _subtitleChoice = value);
                   _persistSettings();
                 },
                 engine: _engine,

@@ -1,62 +1,5 @@
 import '../models/models.dart';
 
-/// اختيار الترجمة في شيت الجودة.
-enum SubtitleChoice { none, arabic, english, auto }
-
-extension SubtitleChoiceText on SubtitleChoice {
-  String get label => switch (this) {
-        SubtitleChoice.none => 'بدون',
-        SubtitleChoice.arabic => 'عربي',
-        SubtitleChoice.english => 'إنجليزي',
-        SubtitleChoice.auto => 'تلقائي',
-      };
-}
-
-/// الفلاجز اللي بتتضاف لتنزيل الترجمة.
-///
-/// `--write-subs` للترجمات المنشورة، و`--sub-langs` بيحدد اللغات،
-/// و`--embed-subs` بيحط الترجمة جوّه الفيديو بدل ما تسيب ملف منفصل.
-/// الترجمة التلقائية بتتطلب بس لو المستخدم وافق عليها من السؤال.
-List<DownloadOption> subtitleOptions(SubtitleChoice choice, {bool embed = false}) {
-  if (choice == SubtitleChoice.none) return const <DownloadOption>[];
-  return <DownloadOption>[
-    const DownloadOption('--write-subs'),
-    DownloadOption('--sub-langs', subtitleLangs(choice)),
-    if (embed) const DownloadOption('--embed-subs'),
-  ];
-}
-
-/// فلاجز الترجمة للغة بعينها اللي المحرك قال إنها موجودة.
-///
-/// `--write-auto-subs` جوّاها كمان: فيه لغات مالهاش ملف منشور وبس نسخة
-/// تلقائية، ومن غير الفلاج ده الطلب بيرجع من غير ترجمة من غير ما يقول.
-List<DownloadOption> subtitleOptionsForCode(String code, {bool embed = false}) {
-  final clean = code.trim();
-  if (clean.isEmpty) return const <DownloadOption>[];
-  return <DownloadOption>[
-    const DownloadOption('--write-subs'),
-    const DownloadOption('--write-auto-subs'),
-    DownloadOption('--sub-langs', clean),
-    if (embed) const DownloadOption('--embed-subs'),
-  ];
-}
-
-/// اللغات اللي بنطلبها من المحرك، بصيغة `--sub-langs`.
-String subtitleLangs(SubtitleChoice choice) => switch (choice) {
-      SubtitleChoice.arabic => 'ar.*',
-      SubtitleChoice.english => 'en.*',
-      SubtitleChoice.auto => 'ar.*,en.*',
-      SubtitleChoice.none => '',
-    };
-
-/// اسم اللغة اللي بيتقال للمستخدم في الرسايل.
-String subtitleLanguageName(SubtitleChoice choice) => switch (choice) {
-      SubtitleChoice.arabic => 'عربي',
-      SubtitleChoice.english => 'إنجليزي',
-      SubtitleChoice.auto => 'عربي أو إنجليزي',
-      SubtitleChoice.none => '',
-    };
-
 /// قراءة وقت بصيغة `mm:ss` أو `h:mm:ss`. بترجّع الثواني، أو null لو الشكل
 /// غلط. الدقائق والثواني لازم يكونوا أقل من ٦٠، والساعات أقل من ٢٤.
 int? parseMmSs(String raw) {
@@ -157,13 +100,3 @@ String? trimProblem(String from, String to, {int? durationSeconds}) {
   return null;
 }
 
-/// الاختيار اللي جاي من الإعدادات.
-SubtitleChoice subtitleChoiceFromSetting(String value) => switch (value.trim()) {
-      'arabic' => SubtitleChoice.arabic,
-      'english' => SubtitleChoice.english,
-      'auto' => SubtitleChoice.auto,
-      _ => SubtitleChoice.none,
-    };
-
-/// الاسم اللي بيتحفظ في الإعدادات.
-String subtitleSettingValue(SubtitleChoice choice) => choice.name;
