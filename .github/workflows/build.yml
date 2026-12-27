@@ -175,6 +175,14 @@ jobs:
       # in this repo. The four values come from GitHub Secrets; if any of them is
       # missing the run fails here with a clear message instead of shipping an
       # unsigned or debug-signed APK.
+      # The APK is signed with the real release key, never with a key that lives
+      # in this repo. The four values come from GitHub Secrets.
+      #
+      # This step is deliberately forgiving about one thing: the alias. A keystore
+      # made with openssl without -name gets the alias "1", and a mismatch would
+      # fail the build for no good reason. So the aliases are listed first, and if
+      # the requested alias is missing while the keystore holds exactly one key,
+      # that key is used and the log says so.
       - name: Sign the APK with the release key and verify it
         shell: bash
         env:
@@ -194,6 +202,36 @@ jobs:
           KS="$RUNNER_TEMP/safi-release.keystore"
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
           chmod 600 "$KS"
+          echo "keystore bytes: $(wc -c < "$KS")"
+
+          KEYTOOL="keytool"
+          if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/keytool" ]; then
+            KEYTOOL="$JAVA_HOME/bin/keytool"
+          fi
+
+          # Which aliases are really inside the keystore?
+          set +e
+          LIST="$("$KEYTOOL" -list -keystore "$KS" -storepass "$STORE_PASS" 2>&1)"
+          LIST_CODE=$?
+          set -e
+          if [ $LIST_CODE -ne 0 ]; then
+            echo "$LIST"
+            echo "::error::cannot open the keystore with the store password (keytool exit $LIST_CODE)"
+            exit 1
+          fi
+          ALIASES="$(printf '%s\n' "$LIST" | sed -n 's/^\([^,]*\),.*PrivateKeyEntry.*/\1/p')"
+          echo "aliases in keystore: [$ALIASES]"
+
+          if ! printf '%s\n' "$ALIASES" | grep -qx "$KEY_ALIAS"; then
+            COUNT="$(printf '%s\n' "$ALIASES" | grep -c . || true)"
+            if [ "$COUNT" = "1" ]; then
+              echo "::warning::no alias '$KEY_ALIAS' in the keystore; using the only key '$ALIASES'"
+              KEY_ALIAS="$ALIASES"
+            else
+              echo "::error::the keystore has aliases [$ALIASES]; set ANDROID_KEY_ALIAS to one of them"
+              exit 1
+            fi
+          fi
 
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(ls -1 "$SDK_ROOT"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)"
@@ -202,22 +240,19 @@ jobs:
             ls -1 "$SDK_ROOT"/build-tools || true
             exit 1
           fi
-          echo "apksigner: $APKSIGNER"
 
           APK=build/app/outputs/flutter-apk/app-release.apk
           ls -l "$APK"
           "$APKSIGNER" sign \
             --ks "$KS" --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass "env:STORE_PASS" --key-pass "env:KEY_PASS" \
+            --ks-pass "pass:$STORE_PASS" --key-pass "pass:$KEY_PASS" \
             --out "$RUNNER_TEMP/app-release-signed.apk" "$APK"
           mv "$RUNNER_TEMP/app-release-signed.apk" "$APK"
 
-          # The expected certificate is read from the keystore itself, so there is
-          # no hardcoded fingerprint to keep in sync and no fifth secret.
-          WANT="$(keytool -exportcert -keystore "$KS" -alias "$KEY_ALIAS" -storepass:env STORE_PASS \
-            | sha256sum | cut -d' ' -f1)"
           "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
           GOT="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt" | head -1)"
+          WANT="$("$KEYTOOL" -exportcert -keystore "$KS" -alias "$KEY_ALIAS" -storepass "$STORE_PASS" \
+            | sha256sum | cut -d' ' -f1)"
           if [ "$WANT" != "$GOT" ]; then
             echo "::error::the APK certificate ($GOT) is not the keystore certificate ($WANT)"
             exit 1
