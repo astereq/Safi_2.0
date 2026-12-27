@@ -92,7 +92,7 @@ class YoutubeScreen extends StatefulWidget {
   /// صفوف التنزيل اللي طلعت من الشاشة دي، بيتحدّثوا من الأب.
   final List<DownloadItem> batch;
 
-  /// بيتحرّك مع كل تحديث تقدّم، عشان شاشة «بيتنزّلوا الآن» تفضل حيّة.
+  /// بيتحرّك مع كل تحديث تقدّم، عشان شاشة «بينزلوا الآن» تفضل حيّة.
   final ValueListenable<int> tick;
 
   final List<RecentChannel> recent;
@@ -609,7 +609,7 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('بيتنزّلوا الآن',
+                        const Text('بينزلوا الآن',
                             style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800)),
                         const SizedBox(height: 4),
                         Text(
@@ -929,7 +929,7 @@ class _BatchRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final (stateText, color) = switch (item.phase) {
       DownloadPhase.queued => ('في الانتظار', SafiColors.muted),
-      DownloadPhase.running => ('بيتنزّل', SafiColors.gold),
+      DownloadPhase.running => ('بينزل', SafiColors.gold),
       DownloadPhase.paused => ('متوقف', SafiColors.gold),
       DownloadPhase.done => ('خلص واتحفظ في المكتبة', SafiColors.green),
       DownloadPhase.failed => ('فشل', SafiColors.red),

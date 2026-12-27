@@ -151,6 +151,32 @@ void main() {
       // «واي فاي فقط» مقفولة افتراضيًا: التنزيل على أي شبكة لحد ما المستخدم
       // يفعّلها بنفسه.
       expect(settings.wifiOnly, isFalse);
+      // «كشف الروابط في الحافظة» مفتوح افتراضيًا.
+      expect(settings.clipboardDetection, isTrue);
+      expect(settings.revision, AppSettings.currentRevision);
+    });
+
+    test('إعدادات قديمة من غير revision بتاخد الافتراضي الجديد مرة واحدة', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        StorageService.settingsKey: jsonEncode(<String, dynamic>{
+          'folder': 'Movies/Safi',
+          'clipboardDetection': false,
+        }),
+      });
+      final settings = await storage.loadSettings();
+      expect(settings.folder, 'Movies/Safi');
+      expect(settings.clipboardDetection, isTrue);
+      expect(settings.revision, AppSettings.currentRevision);
+    });
+
+    test('إعدادات عليها رقم الإصدار الحالي بتحترم اختيار المستخدم', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        StorageService.settingsKey: jsonEncode(<String, dynamic>{
+          'clipboardDetection': false,
+          'revision': AppSettings.currentRevision,
+        }),
+      });
+      final settings = await storage.loadSettings();
       expect(settings.clipboardDetection, isFalse);
     });
 

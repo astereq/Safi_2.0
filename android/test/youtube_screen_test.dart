@@ -98,7 +98,7 @@ void main() {
       expect(sent.length, 2);
       expect(sent.map((item) => item.id), containsAll(<String>['a2', 'a3']));
       // بعد الإضافة بنروح لشاشة الدفعة.
-      expect(find.text('بيتنزّلوا الآن'), findsOneWidget);
+      expect(find.text('بينزلوا الآن'), findsOneWidget);
     });
   });
 
@@ -256,10 +256,10 @@ void main() {
       )));
       await tester.pump();
 
-      expect(find.text('بيتنزّلوا الآن'), findsOneWidget);
+      expect(find.text('بينزلوا الآن'), findsOneWidget);
       expect(find.textContaining('1 خلص'), findsOneWidget);
       expect(find.text('62٪'), findsOneWidget);
-      expect(find.textContaining('بيتنزّل'), findsWidgets);
+      expect(find.textContaining('بينزل'), findsWidgets);
       expect(find.textContaining('في الانتظار'), findsWidgets);
       expect(find.text('افتح الطابور'), findsOneWidget);
     });

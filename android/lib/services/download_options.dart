@@ -14,30 +14,62 @@ extension SubtitleChoiceText on SubtitleChoice {
 
 /// الفلاجز اللي بتتضاف لتنزيل الترجمة.
 ///
-/// `--write-subs` للترجمات المنشورة، و`--write-auto-subs` للترجمة التلقائية،
-/// و`--sub-langs` بيحدد اللغات، و`--embed-subs` بيثبّتها جوّه الفيديو
-/// بـffmpeg اللي جوّه التطبيق بدل ما تسيب ملف منفصل.
+/// `--write-subs` للترجمات المنشورة، و`--sub-langs` بيحدد اللغات،
+/// و`--embed-subs` بيحط الترجمة جوّه الفيديو بدل ما تسيب ملف منفصل.
+/// الترجمة التلقائية بتتطلب بس لو المستخدم وافق عليها من السؤال.
 List<DownloadOption> subtitleOptions(SubtitleChoice choice, {bool embed = false}) {
   if (choice == SubtitleChoice.none) return const <DownloadOption>[];
-  final langs = switch (choice) {
-    SubtitleChoice.arabic => 'ar.*',
-    SubtitleChoice.english => 'en.*',
-    SubtitleChoice.auto => 'ar.*,en.*',
-    SubtitleChoice.none => '',
-  };
   return <DownloadOption>[
     const DownloadOption('--write-subs'),
-    const DownloadOption('--write-auto-subs'),
-    DownloadOption('--sub-langs', langs),
+    DownloadOption('--sub-langs', subtitleLangs(choice)),
     if (embed) const DownloadOption('--embed-subs'),
   ];
 }
 
+/// اللغات اللي بنطلبها من المحرك، بصيغة `--sub-langs`.
+String subtitleLangs(SubtitleChoice choice) => switch (choice) {
+      SubtitleChoice.arabic => 'ar.*',
+      SubtitleChoice.english => 'en.*',
+      SubtitleChoice.auto => 'ar.*,en.*',
+      SubtitleChoice.none => '',
+    };
+
+/// اسم اللغة اللي بيتقال للمستخدم في الرسايل.
+String subtitleLanguageName(SubtitleChoice choice) => switch (choice) {
+      SubtitleChoice.arabic => 'عربي',
+      SubtitleChoice.english => 'إنجليزي',
+      SubtitleChoice.auto => 'عربي أو إنجليزي',
+      SubtitleChoice.none => '',
+    };
+
 /// قراءة وقت بصيغة `mm:ss` أو `h:mm:ss`. بترجّع الثواني، أو null لو الشكل
 /// غلط. الدقائق والثواني لازم يكونوا أقل من ٦٠، والساعات أقل من ٢٤.
 int? parseMmSs(String raw) {
-  final text = raw.trim();
+  var text = raw.trim();
   if (text.isEmpty) return null;
+  // الفاصلة العشرية بلغتنا بتتكتب «٫» أو «,» أو «.»، وكلهم بيتقروا هنا.
+  text = text.replaceAll('\u066B', '.').replaceAll(',', '.').replaceAll('\u060C', '.');
+
+  // رقم لوحده = ثواني. «80» يعني دقيقة وعشرين.
+  if (RegExp(r'^[0-9]+$').hasMatch(text)) {
+    final seconds = int.tryParse(text);
+    if (seconds == null || seconds > 86399) return null;
+    return seconds;
+  }
+
+  // نقطة واحدة = دقايق.ثواني: «1.20» يعني دقيقة وعشرين.
+  final dotted = text.split('.');
+  if (dotted.length == 2) {
+    if (dotted.any((part) => part.isEmpty || part.length > 3)) return null;
+    if (!RegExp(r'^[0-9]+$').hasMatch(dotted[0]) || !RegExp(r'^[0-9]+$').hasMatch(dotted[1])) {
+      return null;
+    }
+    final minutes = int.parse(dotted[0]);
+    final seconds = int.parse(dotted[1]);
+    if (seconds > 59) return null;
+    return minutes * 60 + seconds;
+  }
+
   final parts = text.split(':');
   if (parts.length < 2 || parts.length > 3) return null;
   final numbers = <int>[];
@@ -60,6 +92,16 @@ int? parseMmSs(String raw) {
   }
   if (minutes > 59 || seconds > 59) return null;
   return hours * 3600 + minutes * 60 + seconds;
+}
+
+/// الشكل اللي بيتعرض للمستخدم: `1:20` أو `1:02:05`.
+String formatTrimInput(int seconds) {
+  final safe = seconds < 0 ? 0 : seconds;
+  final h = safe ~/ 3600;
+  final m = (safe % 3600) ~/ 60;
+  final s = safe % 60;
+  String two(int value) => value.toString().padLeft(2, '0');
+  return h > 0 ? '$h:${two(m)}:${two(s)}' : '$m:${two(s)}';
 }
 
 /// صيغة yt-dlp للمقطع: HH:MM:SS.
@@ -91,11 +133,51 @@ String? trimProblem(String from, String to, {int? durationSeconds}) {
   if (fromText.isEmpty || toText.isEmpty) return 'اكتب البداية والنهاية الاتنين، أو سيبهم فاضيين.';
   final start = parseMmSs(fromText);
   final end = parseMmSs(toText);
-  if (start == null || end == null) return 'الصيغة mm:ss، مثال 01:30.';
+  if (start == null || end == null) return 'الصيغة مش مفهومة، اكتب زي 1:20 أو 80 (ثواني).';
   if (end <= start) return 'النهاية لازم تكون بعد البداية.';
   if (durationSeconds != null && durationSeconds > 0) {
     if (start >= durationSeconds) return 'البداية بعد آخر الفيديو.';
     if (end > durationSeconds + 5) return 'النهاية بعد آخر الفيديو.';
   }
   return null;
+}
+
+/// الترجمات المتاحة لرابط: أكواد اللغات المنشورة، وأكواد التلقائية.
+class SubtitleAvailability {
+  const SubtitleAvailability({required this.manual, required this.auto});
+
+  final List<String> manual;
+  final List<String> auto;
+}
+
+/// اللي هيحصل للترجمة قبل ما التنزيل يبدأ.
+enum SubtitleDecision { published, automatic, missing }
+
+/// بيرجّع الاختيار اللي بيتوافق مع أكواد `--sub-langs` المحفوظة.
+SubtitleChoice? subtitleChoiceForLangs(String langs) => switch (langs.trim()) {
+      'ar.*' => SubtitleChoice.arabic,
+      'en.*' => SubtitleChoice.english,
+      'ar.*,en.*' => SubtitleChoice.auto,
+      _ => null,
+    };
+
+/// بيقرر لو الترجمة المطلوبة موجودة فعلًا للرابط ده.
+///
+/// «عربي» بيتطابق مع ar وar-orig وأي كود بيبدأ بـar-، و«تلقائي» معناه عربي
+/// أو إنجليزي. الفرق بين المنشورة والتلقائية هو اللي بيخلي الواجهة تسأل
+/// المستخدم بدل ما تبدّل من غير ما يقول.
+SubtitleDecision decideSubtitle(SubtitleAvailability info, SubtitleChoice choice) {
+  final wanted = switch (choice) {
+    SubtitleChoice.arabic => const <String>['ar'],
+    SubtitleChoice.english => const <String>['en'],
+    SubtitleChoice.auto => const <String>['ar', 'en'],
+    SubtitleChoice.none => const <String>[],
+  };
+  bool has(List<String> codes) => codes.any((code) {
+        final base = code.trim().toLowerCase();
+        return wanted.any((want) => base == want || base.startsWith('$want-'));
+      });
+  if (has(info.manual)) return SubtitleDecision.published;
+  if (has(info.auto)) return SubtitleDecision.automatic;
+  return SubtitleDecision.missing;
 }

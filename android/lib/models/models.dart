@@ -70,6 +70,8 @@ class DownloadItem {
     this.expectedBytes,
     this.stagingKey,
     this.extras = const <DownloadOption>[],
+    this.subtitleState,
+    this.subtitlePath,
   });
 
   String id;
@@ -100,6 +102,14 @@ class DownloadItem {
 
   /// خيارات إضافية بتتنفّذ مع التنزيل: ترجمة، أو جزء محدد من الفيديو.
   final List<DownloadOption> extras;
+
+  /// حالة الترجمة بعد ما التنزيل يخلص: null (مطلبتش)، أو 'manual'
+  /// (ترجمة منشورة)، أو 'auto' (ترجمة يوتيوب التلقائية)، أو 'none' (مطلوبة
+  /// ومفيش).
+  String? subtitleState;
+
+  /// مسار ملف الترجمة اللي نزل، لو فيه.
+  String? subtitlePath;
 
   /// اسم مجلد التنزيل المؤقت بتاع العنصر.
   ///
@@ -142,6 +152,8 @@ class DownloadItem {
         'expectedBytes': expectedBytes,
         'stagingKey': stagingKey,
         'extras': extras.map((option) => option.toJson()).toList(),
+        'subtitleState': subtitleState,
+        'subtitlePath': subtitlePath,
       };
 
   /// قراءة متسامحة: أي حقل ناقص أو نوعه غلط بياخد قيمة افتراضية بدل ما
@@ -184,6 +196,8 @@ class DownloadItem {
               .whereType<DownloadOption>()
               .toList()
           : const <DownloadOption>[],
+      subtitleState: json['subtitleState'] is String ? json['subtitleState'] as String : null,
+      subtitlePath: json['subtitlePath'] is String ? json['subtitlePath'] as String : null,
     );
   }
 
@@ -308,8 +322,10 @@ class AppSettings {
     this.defaultQuality = '1080p',
     // مقفول افتراضيًا: التنزيل على أي شبكة، والمستخدم هو اللي يفعّله.
     this.wifiOnly = false,
-    this.clipboardDetection = false,
+    // مفتوح افتراضيًا: أول ما يرجع للتطبيق وفيه رابط منسوخ، البانر بيظهر لوحده.
+    this.clipboardDetection = true,
     this.concurrency = 1,
+    this.revision = currentRevision,
   });
 
   final String folder;
@@ -320,12 +336,19 @@ class AppSettings {
   /// عدد التنزيلات في نفس الوقت (١ إلى ٥).
   final int concurrency;
 
+  /// رقم شكل الإعدادات المحفوظة. بيزيد لما بنغيّر قيمة افتراضية، عشان
+  /// الأجهزة اللي عندها إعدادات قديمة تاخد التغيير مرة واحدة بس، وبعدها
+  /// اختيار المستخدم هو اللي يتحكم.
+  static const int currentRevision = 1;
+  final int revision;
+
   AppSettings copyWith({
     String? folder,
     String? defaultQuality,
     bool? wifiOnly,
     bool? clipboardDetection,
     int? concurrency,
+    int? revision,
   }) {
     return AppSettings(
       folder: folder ?? this.folder,
@@ -333,6 +356,7 @@ class AppSettings {
       wifiOnly: wifiOnly ?? this.wifiOnly,
       clipboardDetection: clipboardDetection ?? this.clipboardDetection,
       concurrency: concurrency ?? this.concurrency,
+      revision: revision ?? this.revision,
     );
   }
 
@@ -342,23 +366,30 @@ class AppSettings {
         'wifiOnly': wifiOnly,
         'clipboardDetection': clipboardDetection,
         'concurrency': concurrency,
+        'revision': revision,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     const defaults = AppSettings();
     final folder = json['folder'];
     final quality = json['defaultQuality'];
+    // إعدادات محفوظة من قبل ما يبقى فيه رقم إصدار = ٠: بتاخد الافتراضيات
+    // الجديدة مرة واحدة، وبعد كده رقم الإصدار بيثبّت اختيار المستخدم.
+    final revision = json['revision'] is num ? (json['revision'] as num).toInt() : 0;
+    final storedClipboard = json['clipboardDetection'] is bool
+        ? json['clipboardDetection'] as bool
+        : defaults.clipboardDetection;
     return AppSettings(
       folder: folder is String && folder.trim().isNotEmpty ? folder : defaults.folder,
       defaultQuality:
           quality is String && quality.trim().isNotEmpty ? quality : defaults.defaultQuality,
       wifiOnly: json['wifiOnly'] is bool ? json['wifiOnly'] as bool : defaults.wifiOnly,
-      clipboardDetection: json['clipboardDetection'] is bool
-          ? json['clipboardDetection'] as bool
-          : defaults.clipboardDetection,
+      clipboardDetection:
+          revision < AppSettings.currentRevision ? defaults.clipboardDetection : storedClipboard,
       concurrency: json['concurrency'] is num
           ? (json['concurrency'] as num).toInt().clamp(1, 5)
           : defaults.concurrency,
+      revision: AppSettings.currentRevision,
     );
   }
 }

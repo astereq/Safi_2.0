@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import '../models/models.dart';
+import 'download_options.dart';
 
 /// نتيجة فحص المحرك عند بدء التطبيق.
 class EngineStatus {
@@ -103,6 +104,7 @@ class YtdlpService {
     String? stagingKey,
     bool resume = false,
     List<DownloadOption> extras = const <DownloadOption>[],
+    bool subtitleAuto = false,
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
@@ -119,6 +121,7 @@ class YtdlpService {
         'stagingKey': stagingKey,
         'resume': resume,
         'extraOptions': extras.map((option) => option.toJson()).toList(),
+        'subtitleAuto': subtitleAuto,
       });
       return jobId ?? 'job-unknown';
     } on MissingPluginException {
@@ -126,6 +129,23 @@ class YtdlpService {
       return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     } on PlatformException catch (error) {
       throw YtdlpUnavailable(error.message ?? 'تعذّر بدء التنزيل.');
+    }
+  }
+
+  /// الترجمات المتاحة للرابط ده: منشورة وتلقائية.
+  ///
+  /// `null` معناها إننا مش عارفين (المحرك مش موجود، أو الرابط رفض). ساعتها
+  /// الواجهة بتكمّل من غير سؤال بدل ما توقف التنزيل.
+  Future<SubtitleAvailability?> subtitleInfo(String url) async {
+    if (_demo) return const SubtitleAvailability(manual: <String>[], auto: <String>[]);
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('subtitleInfo', {'url': url});
+      if (raw == null) return null;
+      List<String> codes(Object? value) =>
+          value is List ? value.map((item) => '$item').toList() : const <String>[];
+      return SubtitleAvailability(manual: codes(raw['manual']), auto: codes(raw['auto']));
+    } catch (_) {
+      return null;
     }
   }
 

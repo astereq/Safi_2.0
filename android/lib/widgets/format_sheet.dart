@@ -34,7 +34,8 @@ Future<void> showFormatSheet({
 
   // خيارات إضافية بتتبني في دوال نقية في download_options.dart.
   SubtitleChoice subtitle = SubtitleChoice.none;
-  bool embedSubs = false;
+  // مفتوح افتراضيًا: الترجمة جوّه الفيديو، فمفيش ملف يتوه ومش لازم مشغّل معين.
+  bool embedSubs = true;
   bool extrasOpen = false;
   bool trimOpen = false;
   final fromController = TextEditingController();
@@ -63,7 +64,7 @@ Future<void> showFormatSheet({
           final trimSummary = fromController.text.trim().isEmpty && toController.text.trim().isEmpty
               ? 'الفيديو كله'
               : (trimError == null && fromSeconds != null && toSeconds != null
-                  ? '${fromController.text.trim()} → ${toController.text.trim()}'
+                  ? '${fromController.text.trim()} إلى ${toController.text.trim()}'
                   : 'ناقص');
           final shown = tab == FormatKind.audio ? audio : video;
 
@@ -223,7 +224,7 @@ Future<void> showFormatSheet({
                               title: 'ترجمة الفيديو',
                               value: subtitle == SubtitleChoice.none
                                   ? 'بدون'
-                                  : subtitle.label + (embedSubs ? ' · مثبّتة' : ''),
+                                  : subtitle.label + (embedSubs ? ' · جوّه الفيديو' : ''),
                               onTap: () => setSheetState(() => extrasOpen = !extrasOpen),
                             ),
                             if (extrasOpen) ...[
@@ -242,21 +243,37 @@ Future<void> showFormatSheet({
                               if (subtitle != SubtitleChoice.none)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 8),
-                                  child: Row(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
                                     children: [
-                                      Expanded(
-                                        child: Text(
-                                          'ثبّتها جوّه الفيديو بـffmpeg بدل ملف منفصل',
-                                          style: SafiText.meta,
-                                        ),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              'الترجمة جوّه الفيديو',
+                                              style: SafiText.meta.copyWith(
+                                                fontSize: 11.5,
+                                                color: SafiColors.text,
+                                              ),
+                                            ),
+                                          ),
+                                          Switch(
+                                            value: embedSubs,
+                                            onChanged: (value) =>
+                                                setSheetState(() => embedSubs = value),
+                                            activeThumbColor: const Color(0xFF14100A),
+                                            activeTrackColor: SafiColors.gold,
+                                            inactiveThumbColor: Colors.white,
+                                            inactiveTrackColor:
+                                                Colors.white.withValues(alpha: 0.14),
+                                          ),
+                                        ],
                                       ),
-                                      Switch(
-                                        value: embedSubs,
-                                        onChanged: (value) => setSheetState(() => embedSubs = value),
-                                        activeThumbColor: const Color(0xFF14100A),
-                                        activeTrackColor: SafiColors.gold,
-                                        inactiveThumbColor: Colors.white,
-                                        inactiveTrackColor: Colors.white.withValues(alpha: 0.14),
+                                      Text(
+                                        embedSubs
+                                            ? 'الترجمة بتتحط جوّه الفيديو، فبتشتغل معاه في أي مشغّل.'
+                                            : 'ملف الترجمة بينزل جنب الفيديو، وبيشتغل في VLC وMX Player.',
+                                        style: SafiText.meta,
                                       ),
                                     ],
                                   ),
@@ -292,7 +309,7 @@ Future<void> showFormatSheet({
                               Padding(
                                 padding: const EdgeInsets.only(top: 6),
                                 child: Text(
-                                  trimError ?? 'بصيغة mm:ss. سيبهم فاضيين لو عايز الفيديو كله.',
+                                  trimError ?? _trimHint(fromSeconds, toSeconds),
                                   style: SafiText.meta.copyWith(
                                     color: trimError == null ? SafiColors.muted : const Color(0xFFFCA5A5),
                                   ),
@@ -628,6 +645,15 @@ class _Chip extends StatelessWidget {
 }
 
 /// حقل وقت بصيغة mm:ss.
+/// السطر اللي تحت خانتي «من» و«إلى»: مثال للصيغة، أو ملخص اللي فهمناه.
+String _trimHint(int? from, int? to) {
+  if (from == null || to == null || to <= from) {
+    return 'اكتب زي 1:20 أو 80 (ثواني). سيبهم فاضيين للفيديو كله.';
+  }
+  return 'من ${formatTrimInput(from)} إلى ${formatTrimInput(to)}'
+      ' · المدة ${formatTrimInput(to - from)}';
+}
+
 class _TimeField extends StatelessWidget {
   const _TimeField({
     required this.label,
@@ -650,7 +676,7 @@ class _TimeField extends StatelessWidget {
       decoration: InputDecoration(
         isDense: true,
         labelText: label,
-        hintText: '00:00',
+        hintText: '1:20',
         labelStyle: const TextStyle(fontSize: 11, color: SafiColors.muted),
         hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF5A5F66)),
         contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),

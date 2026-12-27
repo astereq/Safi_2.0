@@ -62,6 +62,51 @@ object MediaStoreSaver {
         return keepInAppStorage(context, source, isAudio)
     }
 
+    /// ملف ترجمة جنب الفيديو في Movies/Safi.
+    ///
+    /// مجموعة MediaStore.Video بترفض الملفات اللي مش فيديو، فبنستخدم مجموعة
+    /// Downloads اللي بتقبل أي نوع بنفس المسار النسبي، وبنحط الميم الصح
+    /// (text/vtt) عشان المشغلات تفتحه على طول. على أندرويد أقدم من ١٠
+    /// بنكمّل على مساحة التطبيق زي باقي الملفات.
+    fun publishSubtitle(context: Context, source: File): String {
+        val relative = VIDEO_DIR
+        val mime = when (source.extension.lowercase()) {
+            "vtt" -> "text/vtt"
+            "srt" -> "application/x-subrip"
+            "ass", "ssa" -> "text/x-ssa"
+            else -> "text/plain"
+        }
+        val displayName = safeDisplayName(source.name)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(collection, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { output ->
+                        source.inputStream().use { input -> input.copyTo(output) }
+                    }
+                    val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                    val actualName = displayNameOf(resolver, uri) ?: displayName
+                    source.delete()
+                    return "$relative/$actualName"
+                }
+            } catch (t: Throwable) {
+                // بنكمّل على مساحة التطبيق بدل ما نضيّع ملف الترجمة.
+            }
+        }
+
+        return keepInAppStorage(context, source, false)
+    }
+
     /// الاسم اللي MediaStore سجّله فعلًا للملف.
     private fun displayNameOf(resolver: ContentResolver, uri: Uri): String? {
         return try {

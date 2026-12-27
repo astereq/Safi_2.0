@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/contact_links.dart';
 import '../theme/app_theme.dart';
 
-/// شيت «كلّم صافي»: طريقتين للتواصل، ومن غير أي جمع بيانات.
+/// شيت «كلّم صافي»: طريق واحد للتواصل (واتساب)، ومن غير أي جمع بيانات.
 Future<void> showContactSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
@@ -50,7 +50,7 @@ class ContactSheet extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             const Text(
-              'اختار الطريقة اللي تريحك. الرسالة بتروحلي على طول.',
+              'دوس وهتفتحلك محادثة واتساب على طول.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 10.5, height: 1.6, color: SafiColors.muted),
             ),
@@ -60,13 +60,6 @@ class ContactSheet extends StatelessWidget {
               title: 'واتساب',
               subtitle: 'أسرع طريقة، على نفس رقمي',
               target: ContactLinks.whatsappTarget,
-            ),
-            const SizedBox(height: 8),
-            _ContactPick(
-              icon: Icons.send_rounded,
-              title: 'تيليجرام',
-              subtitle: 'لو واتساب مش شغال عندك',
-              target: ContactLinks.telegramTarget(),
             ),
             const SizedBox(height: 12),
             const Text(
@@ -103,11 +96,7 @@ class _ContactPick extends StatelessWidget {
       messenger.showSnackBar(
         const SnackBar(content: Text('مقدرتش أفتح المحادثة. جرّب من متصفح الجهاز.')),
       );
-      return;
     }
-    // لما تيليجرام مش متظبّط بنفتح واتساب، وبنقول للمستخدم إن ده اللي حصل.
-    final notice = target.notice;
-    if (notice != null) messenger.showSnackBar(SnackBar(content: Text(notice)));
   }
 
   @override

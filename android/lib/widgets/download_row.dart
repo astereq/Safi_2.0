@@ -122,7 +122,7 @@ class DownloadRow extends StatelessWidget {
   Widget _headline({required bool failed, required bool active, required Color accent}) {
     final (label, color) = switch (item.phase) {
       DownloadPhase.queued => ('في الانتظار', SafiColors.muted),
-      DownloadPhase.running => ('بيتنزّل', SafiColors.gold),
+      DownloadPhase.running => ('بينزل', SafiColors.gold),
       DownloadPhase.paused => ('متوقف', SafiColors.gold),
       DownloadPhase.done => ('تم', SafiColors.green),
       DownloadPhase.failed => ('فشل', SafiColors.red),
@@ -414,6 +414,31 @@ class DownloadRow extends StatelessWidget {
     );
   }
 
+  /// سطر الترجمة في العنصر اللي خلص: نزلت، ولا تلقائية، ولا مفيش.
+  String _subtitleNote() {
+    String? langs;
+    for (final option in item.extras) {
+      if (option.key == '--sub-langs') {
+        langs = option.value ?? '';
+        break;
+      }
+    }
+    if (langs == null || langs.isEmpty) return '';
+    final lang = switch (langs) {
+      'ar.*' => 'عربي',
+      'en.*' => 'إنجليزي',
+      'ar.*,en.*' => 'عربي أو إنجليزي',
+      _ => 'الترجمة',
+    };
+    return switch (item.subtitleState) {
+      'manual' => ' · ترجمة $lang',
+      'auto' => ' · ترجمة تلقائية من يوتيوب',
+      'embedded' => ' · الترجمة جوّه الفيديو',
+      'none' => ' · مفيش ترجمة $lang للفيديو ده',
+      _ => '',
+    };
+  }
+
   String _subtitle() {
     switch (item.phase) {
       case DownloadPhase.queued:
@@ -428,7 +453,7 @@ class DownloadRow extends StatelessWidget {
         if (item.isDemo) parts.add('عرض');
         return parts.join(' · ');
       case DownloadPhase.done:
-        return 'محفوظ في مجلد Safi';
+        return 'محفوظ في مجلد Safi${_subtitleNote()}';
       case DownloadPhase.failed:
         // سبب الفشل مايتعرضش للمستخدم العادي.
         return SafiBuild.developerTools ? 'التنزيل وقف، والملف ما اتحفظش.' : '';

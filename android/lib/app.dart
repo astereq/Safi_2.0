@@ -18,10 +18,12 @@ import 'services/storage_service.dart';
 import 'services/update_route.dart';
 import 'services/update_service.dart';
 import 'services/url_validator.dart';
+import 'services/download_options.dart';
 import 'services/ytdlp_service.dart';
 import 'services/youtube_links.dart';
 import 'theme/app_theme.dart';
 import 'widgets/format_sheet.dart';
+import 'widgets/subtitle_confirm.dart';
 import 'widgets/playlist_sheet.dart';
 
 class SafiApp extends StatelessWidget {
@@ -80,7 +82,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   int _concurrency = 1;
 
   bool _wifiOnly = true;
-  bool _clipboardDetection = false;
+  // مفتوح افتراضيًا، وبيتقرأ من الإعدادات المحفوظة بعد كده.
+  bool _clipboardDetection = true;
   String _defaultQuality = '1080p';
   EngineStatus? _engine;
   String? _lastClipboardUrl;
@@ -97,7 +100,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// صفحة الترحيب: أول تشغيل بس، مرة واحدة في العمر، ومن غير تمويه قبلها.
   bool _welcomePending = false;
 
-  /// صفوف التنزيل اللي طلعت من تاب يوتيوب، بتتعرض في شاشة «بيتنزّلوا الآن».
+  /// صفوف التنزيل اللي طلعت من تاب يوتيوب، بتتعرض في شاشة «بينزلوا الآن».
   final List<DownloadItem> _youtubeBatch = <DownloadItem>[];
 
   /// بيتحرّك مع كل حدث تقدّم، فشاشة الدفعة اللي فوق بتفضل حيّة وهي مفتوحة.
@@ -384,6 +387,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         if (files is List && files.isNotEmpty && files.first is String) {
           item.savedPath = files.first as String;
         }
+        // حالة الترجمة اللي المحرك رجّعها: منشورة، تلقائية، أو مفيش.
+        final subtitleState = event['subtitleState'];
+        if (subtitleState is String) {
+          item.subtitleState = subtitleState;
+        } else if (item.extras.any((option) => option.key == '--sub-langs')) {
+          item.subtitleState = 'none';
+        }
+        final subtitles = event['subtitles'];
+        if (subtitles is List && subtitles.isNotEmpty && subtitles.first is String) {
+          item.subtitlePath = subtitles.first as String;
+        }
       } else if (status == 'error') {
         item.phase = DownloadPhase.failed;
         item.message = event['message'] as String?;
@@ -657,6 +671,40 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   Future<void> _startDownload(FormatOption option, List<DownloadOption> extras) async {
     final media = _media;
     if (media == null) return;
+
+    // الترجمة: بنسأل المحرك الأول هل اللغة المطلوبة موجودة فعلًا. لو موجودة
+    // بنكمّل عادي. لو مفيش غير تلقائية، أو مفيش خالص، بنوقف ونسأل المستخدم
+    // قبل أي تنزيل — مفيش تبديل صامت.
+    var effectiveExtras = extras;
+    final langs = extras
+        .where((extra) => extra.key == '--sub-langs')
+        .map((extra) => extra.value ?? '')
+        .where((value) => value.isNotEmpty)
+        .toList();
+    final choice = langs.isEmpty ? null : subtitleChoiceForLangs(langs.first);
+    if (choice != null && choice != SubtitleChoice.none) {
+      final info = await _service.subtitleInfo(_lastUrl);
+      if (info != null && mounted) {
+        final decision = decideSubtitle(info, choice);
+        if (decision != SubtitleDecision.published) {
+          final proceed = await confirmSubtitleFallback(
+            context,
+            decision: decision,
+            language: subtitleLanguageName(choice),
+          );
+          if (!proceed || !mounted) return;
+          effectiveExtras = decision == SubtitleDecision.automatic
+              ? <DownloadOption>[
+                  ...extras,
+                  const DownloadOption('--write-auto-subs'),
+                ]
+              : extras
+                  .where((extra) => extra.key != '--sub-langs' && extra.key != '--write-subs')
+                  .toList();
+        }
+      }
+    }
+
     final item = DownloadItem(
       id: 'pending-${DateTime.now().microsecondsSinceEpoch}',
       title: media.title,
@@ -671,7 +719,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       audioQuality: option.audioQuality,
       isAudio: option.kind == FormatKind.audio,
       expectedBytes: option.sizeBytes,
-      extras: extras,
+      extras: effectiveExtras,
     );
     // العنصر بيتضاف في آخر القائمة، فترتيب القائمة هو ترتيب الطابور.
     setState(() => _downloads.add(item));
@@ -700,6 +748,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         stagingKey: stagingKey,
         resume: resume,
         extras: item.extras,
+        subtitleAuto: item.extras.any((extra) => extra.key == '--write-auto-subs'),
       );
       if (!mounted) return;
       setState(() => item.id = jobId);

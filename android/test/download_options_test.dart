@@ -9,14 +9,22 @@ void main() {
       expect(subtitleOptions(SubtitleChoice.none, embed: true), isEmpty);
     });
 
-    test('عربي بيطلب اللغات العربية والمنشورة والتلقائية', () {
+    test('عربي بيطلب الترجمات المنشورة بس، والتلقائية بتيجي في طلب تاني', () {
       final flags = subtitleOptions(SubtitleChoice.arabic);
       expect(flags.map((option) => option.key).toList(), [
         '--write-subs',
-        '--write-auto-subs',
         '--sub-langs',
       ]);
       expect(flags.last.value, 'ar.*');
+      // التلقائية مش هنا عن قصد: المحرك بيطلبها لوحده لو مفيش منشورة،
+      // عشان نعرف نقول للمستخدم إن اللي نزل تلقائي.
+      expect(flags.any((option) => option.key == '--write-auto-subs'), isFalse);
+    });
+
+    test('اسم اللغة اللي بيتقال للمستخدم', () {
+      expect(subtitleLanguageName(SubtitleChoice.arabic), 'عربي');
+      expect(subtitleLanguageName(SubtitleChoice.english), 'إنجليزي');
+      expect(subtitleLanguageName(SubtitleChoice.auto), 'عربي أو إنجليزي');
     });
 
     test('إنجليزي بيطلب en فقط', () {
@@ -58,9 +66,9 @@ void main() {
         extras: subtitleOptions(SubtitleChoice.auto, embed: true),
       );
       final back = DownloadItem.fromJson(item.toJson());
-      expect(back.extras.length, 4);
+      expect(back.extras.length, 3);
       expect(back.extras.last.key, '--embed-subs');
-      expect(back.extras[2].value, 'ar.*,en.*');
+      expect(back.extras[1].value, 'ar.*,en.*');
     });
 
     test('سجل قديم من غير خيارات بيتقري عادي', () {
@@ -83,8 +91,23 @@ void main() {
       expect(parseMmSs(' 02:15 '), 135);
     });
 
+    test('الكتابة المرنة: ثواني لوحدها أو نقطة أو فاصلة', () {
+      expect(parseMmSs('80'), 80);
+      expect(parseMmSs('1.20'), 80);
+      expect(parseMmSs('1,20'), 80);
+      expect(parseMmSs('1\u066B20'), 80);
+      expect(parseMmSs('0.05'), 5);
+      expect(parseMmSs('2:05'), 125);
+    });
+
+    test('الشكل اللي بيتعرض للمستخدم', () {
+      expect(formatTrimInput(80), '1:20');
+      expect(formatTrimInput(5), '0:05');
+      expect(formatTrimInput(3725), '1:02:05');
+    });
+
     test('صيغ غلط بترجع null', () {
-      for (final bad in ['', ' ', 'abc', '1', '1:', ':30', '1:60', '60:00', '1:2:3:4', '-1:00', '1:5a', '99:99:99']) {
+      for (final bad in ['', ' ', 'abc', '1:', ':30', '1:60', '60:00', '1:2:3:4', '-1:00', '1:5a', '99:99:99', '1.60', '1..2']) {
         expect(parseMmSs(bad), isNull, reason: bad);
       }
     });
@@ -124,7 +147,7 @@ void main() {
     });
 
     test('صيغة غلط خطأ', () {
-      expect(trimProblem('1', '2', durationSeconds: 600), isNotNull);
+      expect(trimProblem('1:99', '2:00', durationSeconds: 600), isNotNull);
       expect(trimProblem('aa:bb', '00:30', durationSeconds: 600), isNotNull);
     });
 
@@ -140,6 +163,35 @@ void main() {
     test('مقطع سليم', () {
       expect(trimProblem('01:00', '02:30', durationSeconds: 600), isNull);
       expect(trimProblem('00:00', '00:45', durationSeconds: null), isNull);
+    });
+  });
+
+  group('فحص الترجمة قبل التنزيل', () {
+    test('ترجمة منشورة بتكمّل من غير سؤال', () {
+      const info = SubtitleAvailability(manual: ['ar'], auto: ['ar', 'en']);
+      expect(decideSubtitle(info, SubtitleChoice.arabic), SubtitleDecision.published);
+    });
+
+    test('تلقائية بس بتتسأل', () {
+      const info = SubtitleAvailability(manual: <String>[], auto: ['ar-orig', 'en']);
+      expect(decideSubtitle(info, SubtitleChoice.arabic), SubtitleDecision.automatic);
+    });
+
+    test('مفيش ترجمة خالص بتتسأل', () {
+      const info = SubtitleAvailability(manual: ['de'], auto: ['de']);
+      expect(decideSubtitle(info, SubtitleChoice.arabic), SubtitleDecision.missing);
+    });
+
+    test('اللغة بتتطابق مع الأكواد الفرعية زي en-GB', () {
+      const info = SubtitleAvailability(manual: ['en-GB'], auto: <String>[]);
+      expect(decideSubtitle(info, SubtitleChoice.english), SubtitleDecision.published);
+    });
+
+    test('الاختيار بيتقرا من الأكواد المحفوظة', () {
+      expect(subtitleChoiceForLangs('ar.*'), SubtitleChoice.arabic);
+      expect(subtitleChoiceForLangs('en.*'), SubtitleChoice.english);
+      expect(subtitleChoiceForLangs('ar.*,en.*'), SubtitleChoice.auto);
+      expect(subtitleChoiceForLangs('xx'), isNull);
     });
   });
 }

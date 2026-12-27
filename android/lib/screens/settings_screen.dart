@@ -582,7 +582,7 @@ class _UpdateRow extends StatelessWidget {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
                       ),
                       child: Text(
-                        installing ? 'بيتنزّل…' : 'تحديث الآن',
+                        installing ? 'بينزل…' : 'تحديث الآن',
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                       ),
                     ),

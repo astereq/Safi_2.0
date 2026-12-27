@@ -123,6 +123,7 @@ class YtdlpPlugin(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "probe" -> probe(call, result)
+            "subtitleInfo" -> subtitleInfo(call, result)
             "download" -> download(call, result)
             "cancel" -> cancel(call.argument<String>("jobId"), result)
             "pause" -> pause(call.argument<String>("jobId"), result)
@@ -734,6 +735,53 @@ class YtdlpPlugin(
         return File(movies, "Safi").apply { mkdirs() }
     }
 
+    /// اللغات اللي فيها ترجمة للرابط ده، منشورة والتلقائية لوحدها.
+    ///
+    /// الواجهة بتسأل قبل التنزيل، فمحتاجة تعرف الفرق: لو فيه ترجمة منشورة
+    /// بتنزّل عادي، ولو مفيش غير تلقائية بتسأل المستخدم الأول، ولو مفيش حاجة
+    /// بتسأله إذا كان عايز يكمّل من غير ترجمة.
+    private fun subtitleInfo(call: MethodCall, result: MethodChannel.Result) {
+        val target = try {
+            UrlValidator.check(call.argument<String>("url"))
+        } catch (error: IllegalArgumentException) {
+            result.error("BAD_URL", error.message, null)
+            return
+        }
+        worker.execute {
+            try {
+                ensureInit()
+                val request = YoutubeDLRequest(target)
+                request.addOption("--dump-json")
+                request.addOption("--skip-download")
+                request.addOption("--no-playlist")
+                val response = YoutubeDL.getInstance().execute(request)
+                val line = response.out.lineSequence()
+                    .map { it.trim() }
+                    .firstOrNull { it.startsWith("{") }
+                    ?: throw IllegalStateException("no json for this link")
+                val json = JSONObject(line)
+                fun codes(name: String): List<String> {
+                    val obj = json.optJSONObject(name) ?: return emptyList()
+                    return obj.keys().asSequence().toList()
+                }
+                val payload = mapOf(
+                    "manual" to codes("subtitles"),
+                    "auto" to codes("automatic_captions"),
+                )
+                mainHandler.post { result.success(payload) }
+            } catch (error: Throwable) {
+                // مايفشّلش التنزيل: الواجهة بتعتبر الفشل «مش عارف» وبتكمّل.
+                mainHandler.post {
+                    result.error(
+                        "SUBTITLE_INFO_FAILED",
+                        "${error.javaClass.simpleName}: ${error.message ?: "تعذّر قراءة الترجمات."}",
+                        null,
+                    )
+                }
+            }
+        }
+    }
+
     private fun probe(call: MethodCall, result: MethodChannel.Result) {
         val target = try {
             UrlValidator.check(call.argument<String>("url"))
@@ -977,6 +1025,18 @@ class YtdlpPlugin(
                 )
                 // الطلب بيتبني في دالة محلية لأننا ممكن نعيد المحاولة بملف
                 // واحد جاهز لو الدمج فشل.
+                // الترجمة: اللغات المطلوبة (لو فيه) ولو المستخدم طالب تثبيتها.
+                // بنقراها من نفس الخيارات اللي الواجهة بعتتها، عشان مايبقاش
+                // فيه عقد تاني بين Dart وKotlin.
+                val extraList = call.argument<List<Map<String, String>>>("extraOptions")
+                val subtitleLangs = extraList
+                    ?.firstOrNull { it["key"] == "--sub-langs" }
+                    ?.get("value")
+                    ?.takeIf { it.isNotBlank() }
+                val embedSubs = extraList?.any { it["key"] == "--embed-subs" } == true
+                // المستخدم وافق على الترجمة التلقائية بنفسه من الواجهة.
+                val subtitleAuto = call.argument<Boolean>("subtitleAuto") == true
+
                 fun makeRequest(forceSingle: Boolean, outDir: File): YoutubeDLRequest {
                     val request = YoutubeDLRequest(target)
                     request.addOption("-o", File(outDir, "%(title).150B [%(id)s].%(ext)s").absolutePath)
@@ -1078,6 +1138,18 @@ class YtdlpPlugin(
                         it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl")
                     } ?: emptyList()
 
+                /// امتدادات ملفات الترجمة. أي ملف ترجمة مش فيديو، ولو اتحسب
+                /// فيدio كان التطبيق افتكر إن الدمج فشل ونزّل الفيديو مرتين.
+                fun isSubtitleFile(file: File): Boolean =
+                    file.extension.lowercase() in setOf("vtt", "srt", "ass", "ssa", "lrc", "json3")
+
+                /// ملفات الفيديو/الصوت بس: دي اللي بتتحسب في قرار الدمج
+                /// وبتتنشر في المعرض.
+                fun mediaFiles(dir: File): List<File> = stagedFiles(dir).filter { !isSubtitleFile(it) }
+
+                /// ملفات الترجمة بس.
+                fun subtitleFiles(dir: File): List<File> = stagedFiles(dir).filter { isSubtitleFile(it) }
+
                 // المحاولة الأولى: اللي المستخدم اختاره بالظبط.
                 var firstError: Throwable? = null
                 try {
@@ -1103,7 +1175,7 @@ class YtdlpPlugin(
                 // يبقى ده جزء مش فيلم يتفرج عليه.
                 fun looksLikeStreamPiece(file: File): Boolean =
                     Regex("\\.f\\d+\\.[A-Za-z0-9]+$").containsMatchIn(file.name)
-                val staged = stagedFiles(staging)
+                val staged = mediaFiles(staging)
                 val needsFallback = firstError != null ||
                     (mode != "audio" && (staged.size != 1 || looksLikeStreamPiece(staged.first())))
                 if (needsFallback) {
@@ -1136,17 +1208,46 @@ class YtdlpPlugin(
                 }
 
                 // ننقل اللي نزل للمكان العام، ونرجّع مساره النهائي.
-                val publishFrom = if (stagedFiles(single).isNotEmpty()) single else staging
+                val publishFrom = if (mediaFiles(single).isNotEmpty()) single else staging
+
+                // الترجمة: الواجهة سألت المستخدم قبل ما التنزيل يبدأ، فإحنا
+                // هنا بننفّذ اللي اتقرر بس: مفيش أي تبديل صامت لترجمة تلقائية.
+                var subtitleState: String? = null
+                var subtitleSource: File? = null
+                if (subtitleLangs != null) {
+                    val found = subtitleFiles(publishFrom).firstOrNull()
+                    if (found != null) {
+                        subtitleState = if (subtitleAuto) "auto" else "manual"
+                        subtitleSource = found
+                    } else if (embedSubs) {
+                        // الترجمة اتحطت جوّه الفيديو، فمفيش ملف منفصل نتأكد منه.
+                        subtitleState = "embedded"
+                    } else {
+                        subtitleState = "none"
+                    }
+                }
+
                 val published = mutableListOf<String>()
-                stagedFiles(publishFrom).forEach { file ->
+                val publishedSubtitles = mutableListOf<String>()
+                mediaFiles(publishFrom).forEach { file ->
                     published.add(MediaStoreSaver.publish(context, file, isAudio))
                 }
                 if (published.isEmpty()) {
                     throw firstError ?: IllegalStateException("التنزيل خلص من غير أي ملف.")
                 }
+                subtitleSource?.let { file ->
+                    val saved = try {
+                        MediaStoreSaver.publishSubtitle(context, file)
+                    } catch (t: Throwable) {
+                        note("subtitle publish failed: " + t.javaClass.name + ": " + t.message)
+                        null
+                    }
+                    if (saved != null) publishedSubtitles.add(saved) else subtitleState = "none"
+                }
                 keepStaging = published.any { it.startsWith(staging.absolutePath) }
                 note("staged before publish: " + stagedFiles(publishFrom).joinToString { it.name })
                 note("published: " + published.joinToString(", "))
+                note("subtitles: " + publishedSubtitles.joinToString(", "))
 
                 emit(
                     mapOf(
@@ -1154,6 +1255,8 @@ class YtdlpPlugin(
                         "status" to "done",
                         "percent" to 100.0,
                         "files" to published,
+                        "subtitles" to publishedSubtitles,
+                        "subtitleState" to subtitleState,
                     )
                 )
             } catch (error: Throwable) {
