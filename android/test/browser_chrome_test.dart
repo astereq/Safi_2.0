@@ -51,6 +51,9 @@ void main() {
       expect(find.text(BrowserPolicy.failureLine), findsNothing);
       expect(find.byTooltip('رجوع'), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
+      // صفحة فتحت: مفيش أي زرار بيطلّع المستخدم لمتصفح تاني.
+      expect(find.text('افتح في المتصفح'), findsNothing);
+      expect(find.byTooltip('افتح في المتصفح'), findsNothing);
     });
 
     testWidgets('سطر تحميل رفيع وهو بيفتح', (tester) async {

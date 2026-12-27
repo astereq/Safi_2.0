@@ -39,6 +39,18 @@ class UpdateService {
 
   static final RegExp _versionCodePattern = RegExp(r'versionCode:\s*(\d+)');
 
+  /// رقم البناء من رقم الإصدار الكامل.
+  ///
+  /// APK اللي بيطلع من CI بياخد رقم تشغيل البناء + إزاحة المعمارية اللي
+  /// Flutter بيضيفها (١٠٠٠ × ترتيب الـABI)، والريبو بينشر رقم البناء لوحده
+  /// في صفحة الإصدارات. من غير ما نشيل الإزاحة، التطبيق بيفضل شايف نفسه
+  /// أحدث من النشر وبيقول «محدث» وهو مش محدّث.
+  static int buildNumberOf(int versionCode) {
+    if (versionCode <= 0) return 0;
+    final build = versionCode % 1000;
+    return build == 0 ? versionCode : build;
+  }
+
   /// قراءة رد GitHub. دالة نقية عشان تتختبر من غير شبكة.
   static UpdateInfo? parseRelease(String raw, {required int currentVersionCode}) {
     final Object? decoded;
@@ -87,8 +99,11 @@ class UpdateService {
           error: 'صفحة الإصدارات مفيهاش رقم إصدار، فمش قادر أقارن. هتأكد بنفسك من صفحة التحميل.',
         );
       }
+      // المقارنة برقم البناء، لأن رقم الـAPK نفسه فيه إزاحة المعمارية.
+      final currentBuild = buildNumberOf(current);
+      final newer = info.versionCode > current || info.versionCode > currentBuild;
       return UpdateResult(
-        info.versionCode > current ? UpdateCheckStatus.available : UpdateCheckStatus.upToDate,
+        newer ? UpdateCheckStatus.available : UpdateCheckStatus.upToDate,
         info: info,
       );
     } catch (_) {

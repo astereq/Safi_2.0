@@ -19,6 +19,7 @@ class YoutubeBrowserScreen extends StatefulWidget {
     required this.onClose,
     this.initialUrl,
     this.title = 'يوتيوب',
+    this.startMode = BrowserStartMode.address,
   });
 
   /// بيفتح نفس الصفحة في متصفح الجهاز (كروم): مسار بديل، مش بديل للصفحة.
@@ -33,6 +34,9 @@ class YoutubeBrowserScreen extends StatefulWidget {
 
   /// اسم الموقع اللي بيظهر في الشريط العلوي.
   final String title;
+
+  /// صفحة البداية: عنوان أي موقع، أو بحث يوتيوب (من غير صفحة رئيسية).
+  final BrowserStartMode startMode;
 
   @override
   State<YoutubeBrowserScreen> createState() => _YoutubeBrowserScreenState();
@@ -120,12 +124,38 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
   /// بيقفل المتصفح نفسه.
   Future<void> _handleBack() async {
     final controller = _controller;
-    if (controller != null && await controller.canGoBack()) {
-      await controller.goBack();
-      await _syncCanGoBack();
-      return;
+    if (controller != null) {
+      try {
+        // صفحة جوّه المتصفح: بنرجع لها. أي فشل من المتصفح نفسه (صفحة
+        // فيديو ماسكة التاريخ، أو استدعاء بيرمي) مايمنعش الخروج.
+        if (await controller.canGoBack()) {
+          await controller.goBack();
+          await _syncCanGoBack();
+          return;
+        }
+      } catch (_) {
+        // بنكمّل للخروج تحت.
+      }
     }
+    // آخر صفحة: الرجوع بيقفل المتصفح ويرجّع المستخدم للتطبيق على طول.
     widget.onClose();
+  }
+
+  Widget _startPanel() {
+    if (widget.startMode == BrowserStartMode.youtubeSearch) {
+      return BrowserStartPanel(
+        onSubmit: _startFrom,
+        heading: youtubeStartHeading,
+        explanation: youtubeStartExplanation,
+        hint: youtubeStartHint,
+        buttonLabel: 'ابحث',
+        transform: BrowserStartPanelState.youtubeTarget,
+      );
+    }
+    return BrowserStartPanel(
+      onSubmit: _startFrom,
+      fieldDirection: TextDirection.ltr,
+    );
   }
 
   void _reload() {
@@ -172,7 +202,7 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
       },
       child: BrowserChrome(
         title: widget.title,
-        startPanel: controller == null ? BrowserStartPanel(onSubmit: _startFrom) : null,
+        startPanel: controller == null ? _startPanel() : null,
         surface: controller == null
             ? const ColoredBox(color: SafiColors.background)
             : WebViewWidget(controller: controller),
@@ -187,4 +217,13 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
       ),
     );
   }
+}
+
+/// وضع بداية المتصفح.
+enum BrowserStartMode {
+  /// «المزيد»: عنوان أي موقع.
+  address,
+
+  /// يوتيوب: بحث بس، من غير صفحة رئيسية.
+  youtubeSearch,
 }

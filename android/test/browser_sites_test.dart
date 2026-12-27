@@ -76,4 +76,29 @@ void main() {
     await tester.pump();
     expect(more, 1);
   });
+
+  testWidgets('كل شريحة موقع بتبعت عنوانها للفتح جوّه التطبيق', (tester) async {
+    final opened = <String>[];
+    tester.view.physicalSize = const Size(1600, 400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(body: SiteRow(onOpen: opened.add, onMore: () {})),
+        ),
+      ),
+    );
+
+    for (final site in browserSites) {
+      await tester.tap(find.text(site.name));
+      await tester.pump();
+    }
+    expect(opened, browserSites.map((site) => site.url).toList());
+    // يوتيوب بالذات: عنوان الموبايل، ومش خارج التطبيق.
+    expect(opened.first, youtubeBrowserHome);
+  });
 }

@@ -61,4 +61,22 @@ void main() {
     expect(UpdateCheckStatus.values,
         containsAll([UpdateCheckStatus.upToDate, UpdateCheckStatus.available, UpdateCheckStatus.failed]));
   });
+
+  group('رقم الإصدار', () {
+    test('إزاحة المعمارية بتتشال قبل المقارنة', () {
+      // 62 + 2000 (arm64) = 2062، والريبو بينشر 62.
+      expect(UpdateService.buildNumberOf(2062), 62);
+      expect(UpdateService.buildNumberOf(62), 62);
+      expect(UpdateService.buildNumberOf(0), 0);
+      expect(UpdateService.buildNumberOf(1000), 1000);
+    });
+
+    test('نشر أحدث من اللي على الجهاز بيتقال عنه تحديث', () {
+      const raw = '{"body":"versionCode: 63","assets":[{"name":"app-release.apk","size":10,"browser_download_url":"https://x/a.apk"}]}';
+      final info = UpdateService.parseRelease(raw, currentVersionCode: 2062);
+      expect(info?.versionCode, 63);
+      // اللي على الجهاز 2062 يعني بناء 62، والمنشور 63 => فيه تحديث.
+      expect(UpdateService.buildNumberOf(2062) < info!.versionCode, isTrue);
+    });
+  });
 }

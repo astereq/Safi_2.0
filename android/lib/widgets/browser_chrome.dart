@@ -64,7 +64,6 @@ class BrowserChrome extends StatelessWidget {
             canGoBack: canGoBack,
             onBack: onBack,
             onReload: onReload,
-            onOpenExternal: onOpenExternal,
             onClose: onClose,
           ),
           SizedBox(
@@ -102,7 +101,6 @@ class _BrowserTopBar extends StatelessWidget {
     required this.canGoBack,
     required this.onBack,
     required this.onReload,
-    required this.onOpenExternal,
     required this.onClose,
   });
 
@@ -110,7 +108,6 @@ class _BrowserTopBar extends StatelessWidget {
   final bool canGoBack;
   final VoidCallback onBack;
   final VoidCallback onReload;
-  final VoidCallback onOpenExternal;
   final VoidCallback onClose;
 
   @override
@@ -155,12 +152,6 @@ class _BrowserTopBar extends StatelessWidget {
             color: SafiColors.muted,
             tooltip: 'تحديث',
             onPressed: onReload,
-          ),
-          IconButton(
-            icon: const Icon(Icons.open_in_browser_rounded, size: 20),
-            color: SafiColors.gold,
-            tooltip: 'افتح في المتصفح',
-            onPressed: onOpenExternal,
           ),
         ],
       ),
@@ -253,15 +244,41 @@ class _FailurePanel extends StatelessWidget {
   }
 }
 
-/// صفحة بداية المتصفح لما يتفتح من غير عنوان: مكان تكتب أو تلصق فيه أي موقع.
+/// صفحة البداية جوّه المتصفح: مكان يكتب فيه المستخدم قبل أي صفحة تتحمّل.
 ///
-/// مش قايمة مواقع ولا اختصار ليوتيوب: المستخدم بيكتب اللي هو عايزه، والصفحة
-/// بتروح له في نفس المتصفح. أي حاجة مش http/https بتترفض في صمت.
-class BrowserStartPanel extends StatefulWidget {
-  const BrowserStartPanel({super.key, required this.onSubmit});
+/// ليها وضعين: «المزيد» بيفتح أي موقع بالعنوان، ويوتيوب بيدوّر بس - الصفحة
+/// الرئيسية بتاعة يوتيوب فيها فيديوهات جاهزة، ومفيش حاجة بتظهر قبل البحث.
+/// نسخة يوتيوب من صفحة البداية: بحث بس، مفيش صفحة رئيسية ولا فيديوهات
+/// جاهزة قبل ما المستخدم يكتب.
+const String youtubeStartHeading = 'ابحث في يوتيوب';
+const String youtubeStartExplanation = 'اكتب كلمة البحث، وهتفتح نتايجها هنا في نفس المتصفح.';
+const String youtubeStartHint = 'اكتب اللي عايز تدوّر عليه';
 
-  /// بيتنده بالعنوان بعد التحقق منه.
+class BrowserStartPanel extends StatefulWidget {
+  const BrowserStartPanel({
+    super.key,
+    required this.onSubmit,
+    this.heading = 'افتح أي موقع',
+    this.explanation = 'اكتب أو الصق عنوان الموقع، وهيفتح هنا في نفس المتصفح.',
+    this.hint = 'example.com',
+    this.buttonLabel = 'افتح',
+    this.transform,
+    this.fieldDirection = TextDirection.rtl,
+  });
+
+  /// بيتنده بالعنوان النهائي بعد التحقق.
   final ValueChanged<String> onSubmit;
+
+  final String heading;
+  final String explanation;
+  final String hint;
+  final String buttonLabel;
+
+  /// بيحوّل اللي اتكتب لعنوان. الافتراضي: عنوان موقع (بيضيف https لو ناقص).
+  final String? Function(String raw)? transform;
+
+  /// اتجاه الحقل: العنوان بيتكتب من الشمال لليمين، والبحث بالعربي من اليمين.
+  final TextDirection fieldDirection;
 
   @override
   State<BrowserStartPanel> createState() => BrowserStartPanelState();
@@ -276,8 +293,7 @@ class BrowserStartPanelState extends State<BrowserStartPanel> {
     super.dispose();
   }
 
-  /// بيحوّل اللي اتكتب لعنوان كامل: «example.com» بتتحوّل لـhttps، واليوزر
-  /// اللي بيلصق عنوان كامل بيتسيب زي ما هو.
+  /// عنوان موقع كامل: «example.com» بتتحوّل لـhttps، والكامل بيتسيب زي ما هو.
   static String? normalize(String raw) {
     final text = raw.trim();
     if (text.isEmpty) return null;
@@ -288,8 +304,22 @@ class BrowserStartPanelState extends State<BrowserStartPanel> {
     return withScheme;
   }
 
+  /// بحث يوتيوب: الكلام بيتحوّل لصفحة نتايج. لو المستخدم لصق رابط يوتيوب
+  /// كامل، بنفتحه زي ما هو بدل ما ندور عليه.
+  static String? youtubeTarget(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    final asUrl = text.contains('://') || text.contains('.') && !text.contains(' ');
+    if (asUrl) {
+      final url = normalize(text);
+      if (url != null && (url.contains('youtube.com') || url.contains('youtu.be'))) return url;
+    }
+    return 'https://m.youtube.com/results?search_query=${Uri.encodeQueryComponent(text)}';
+  }
+
   void _submit() {
-    final url = normalize(_controller.text);
+    final raw = _controller.text;
+    final url = (widget.transform ?? normalize)(raw);
     if (url == null) return;
     widget.onSubmit(url);
   }
@@ -301,14 +331,14 @@ class BrowserStartPanelState extends State<BrowserStartPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            'افتح أي موقع',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: SafiColors.text),
+          Text(
+            widget.heading,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: SafiColors.text),
           ),
           const SizedBox(height: 6),
-          const Text(
-            'اكتب أو الصق عنوان الموقع، وهيفتح هنا في نفس المتصفح.',
-            style: TextStyle(fontSize: 11.5, height: 1.6, color: SafiColors.muted),
+          Text(
+            widget.explanation,
+            style: const TextStyle(fontSize: 11.5, height: 1.6, color: SafiColors.muted),
           ),
           const SizedBox(height: 14),
           Container(
@@ -320,17 +350,16 @@ class BrowserStartPanelState extends State<BrowserStartPanel> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: TextField(
               controller: _controller,
-              textDirection: TextDirection.ltr,
-              keyboardType: TextInputType.url,
+              textDirection: widget.fieldDirection,
               textInputAction: TextInputAction.go,
               onSubmitted: (_) => _submit(),
               style: const TextStyle(fontSize: 13, color: SafiColors.text),
-              decoration: const InputDecoration(
-                hintText: 'example.com',
-                hintStyle: TextStyle(fontSize: 13, color: SafiColors.muted),
+              decoration: InputDecoration(
+                hintText: widget.hint,
+                hintStyle: const TextStyle(fontSize: 13, color: SafiColors.muted),
                 border: InputBorder.none,
                 isDense: true,
-                contentPadding: EdgeInsets.symmetric(vertical: 13),
+                contentPadding: const EdgeInsets.symmetric(vertical: 13),
               ),
             ),
           ),
@@ -345,9 +374,9 @@ class BrowserStartPanelState extends State<BrowserStartPanel> {
                 color: SafiColors.gold,
                 borderRadius: BorderRadius.circular(SafiRadius.small),
               ),
-              child: const Text(
-                'افتح',
-                style: TextStyle(
+              child: Text(
+                widget.buttonLabel,
+                style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w800,
                   color: Color(0xFF14100A),

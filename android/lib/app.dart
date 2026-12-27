@@ -17,6 +17,7 @@ import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/youtube_screen.dart';
 import 'services/app_launcher.dart';
+import 'services/browser_policy.dart';
 import 'services/browser_sites.dart';
 import 'services/error_mapper.dart';
 import 'services/queue_manager.dart';
@@ -244,9 +245,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// تحديث صامت لمحرك التنزيل، مرة كل 30 يوم على الأقل.
   Future<void> _autoRefreshEngine() async {
+    // المحرك بيتحدّث لوحده من غير APK جديد: بنسأل يوتيوب-دي-ال-بي عن آخر
+    // إصدار في كل فتح، لكن مرة واحدة في اليوم بالكتير عشان مايبقاش كل فتح
+    // تنزيل. لو التحديث فشل، المحرك اللي في الـAPK بيفضل شغّال زي ما هو.
     final last = _engineUpdatedAt;
-    final stale = last == null || DateTime.now().difference(last).inDays >= 30;
+    final stale = last == null || DateTime.now().difference(last).inHours >= 24;
     if (!stale || _updatingEngine) return;
+    // مش بنحدّث المحرك وفيه تنزيل شغّال: التحديث بيوقف المحرك لحظة.
+    if (_downloads.any((item) => item.isActive)) return;
     setState(() => _updatingEngine = true);
     final result = await _service.updateEngine();
     if (!mounted) return;
@@ -804,7 +810,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   ///
   /// المسار ده مابيلمسش محرك التنزيل خالص: الصفحة هي اللي بتشغّل الفيديو.
   /// أي تاب تاني في الشريط بيقفل المتصفح ويروح للتاب.
-  void _openBrowser([String? url]) {
+  void _openBrowser({String? url, BrowserStartMode mode = BrowserStartMode.address}) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (routeContext) => Scaffold(
@@ -813,6 +819,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
             bottom: false,
             child: YoutubeBrowserScreen(
               initialUrl: url,
+              startMode: mode,
               title: siteTitleFor(url),
               onOpenExternal: _openExternal,
               onClose: () => Navigator.of(routeContext).maybePop(),
@@ -1309,7 +1316,15 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// صف المواقع: كل شريحة بتفتح موقعها في المتصفح الداخلي، بنفس الشريط
   /// السفلي. المسار ده مابيلمسش المحرك خالص.
-  void _openSite(String url) => _openBrowser(url);
+  /// شرائح المواقع: كلها بتفتح جوّه التطبيق. يوتيوب بيفتح صفحة بحث بس -
+  /// صفحته الرئيسية فيها فيديوهات جاهزة، ومفيش حاجة بتظهر قبل البحث.
+  void _openSite(String url) {
+    if (url == youtubeBrowserHome) {
+      _openBrowser(mode: BrowserStartMode.youtubeSearch);
+      return;
+    }
+    _openBrowser(url: url);
+  }
 
   /// فتح نفس الرابط في متصفح الجهاز: المسار البديل الوحيد من جوّه المتصفح.
   Future<void> _openExternal(String url) async {
@@ -1642,7 +1657,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 isDemo: _service.isDemo,
                 onOpenSite: _openSite,
                 onAudioMode: () => _openQualitySheet(preferAudio: true),
-                onOpenBrowser: _openBrowser,
+                onOpenBrowser: () => _openBrowser(),
                 updateAvailable: _updateStatus == UpdateCheckStatus.available &&
                     _updateInfo != null,
                 onOpenSettings: () => setState(() {
