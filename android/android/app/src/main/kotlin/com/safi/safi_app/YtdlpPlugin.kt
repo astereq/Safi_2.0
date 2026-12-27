@@ -1387,6 +1387,9 @@ class YtdlpPlugin(
             return
         }
         val mode = call.argument<String>("mode") ?: "video"
+        // مشاهدة قبل التنزيل: نفس التنزيل والدمج، بس الملف بيفضل في مساحة
+        // الكاش بدل ما يتنشر في الجاليري، وبيرجع مساره للتشغيل.
+        val prepareOnly = call.argument<Boolean>("prepareOnly") ?: false
         // مساحة كفاية قبل ما نبدأ. الفيديو بيتنزّل صورة وصوت وبعدين بيتدمجوا،
         // فالمحتاج ضعف الحجم تقريبًا؛ الصوت محتاج هامش أقل.
         val diskProblem =
@@ -1768,8 +1771,12 @@ class YtdlpPlugin(
                 // الترجمة: مفيش أي فحص قبل التنزيل، فالفيديو بينزل على طول.
                 // بعد ما ينزل، لو مطلوب ترجمة ومفيش ملف ترجمة منشور، بنعمل
                 val published = mutableListOf<String>()
-                mediaFiles(publishFrom).forEach { file ->
-                    published.add(MediaStoreSaver.publish(context, file, isAudio))
+                if (prepareOnly) {
+                    mediaFiles(publishFrom).forEach { file -> published.add(file.absolutePath) }
+                } else {
+                    mediaFiles(publishFrom).forEach { file ->
+                        published.add(MediaStoreSaver.publish(context, file, isAudio))
+                    }
                 }
                 if (published.isEmpty()) {
                     throw firstError ?: IllegalStateException("التنزيل خلص من غير أي ملف.")

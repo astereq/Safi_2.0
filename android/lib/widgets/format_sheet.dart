@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../screens/player_screen.dart';
 import '../services/download_options.dart';
 import '../services/subtitles.dart';
+import '../services/watch_prepare.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
 
@@ -21,6 +22,9 @@ Future<void> showFormatSheet({
   required SaveFolders folders,
   required void Function(FormatOption option, List<DownloadOption> extras, SubtitleTrack? subtitle) onStart,
   bool preferAudio = false,
+  /// تجهيز نسخة للمشاهدة جوّه التطبيق. بيتبعت الـoption وبيرجع مسار الملف.
+  Future<String> Function(FormatOption option, void Function(double percent) onProgress)?
+      onPrepareWatch,
   ValueListenable<MediaInfo?>? mediaNotifier,
 }) {
   // القوايم بتتحسب جوّه الباني كل مرة، عشان تحديث الجودات اللي بيوصل من
@@ -38,6 +42,10 @@ Future<void> showFormatSheet({
   // الترجمة اللي المستخدم اختارها مع التنزيل. null = بدون.
   bool subtitleOpen = false;
   SubtitleTrack? subtitleChoice;
+  // حالة التجهيز للمشاهدة: بيتجهّز دلوقتي، نسبته، وخطأه لو فشل.
+  bool preparing = false;
+  double? preparePercent;
+  String? prepareError;
   final fromController = TextEditingController();
   final toController = TextEditingController();
 
@@ -183,6 +191,111 @@ Future<void> showFormatSheet({
                               selected = list.first;
                             }
                           }),
+                        ),
+                      ),
+                    if (playable == null && onPrepareWatch != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: preparing
+                                  ? null
+                                  : () async {
+                                      // أقصى جودة من غير صوت هي اللي بتتدمج
+                                      // مع الصوت، عشان التجهيز يبقى أسرع.
+                                      final videoOnly = video.where((f) => !f.hasAudio).toList()
+                                        ..sort((a, b) => (a.height ?? 0).compareTo(b.height ?? 0));
+                                      final source = videoOnly.isNotEmpty
+                                          ? videoOnly.first
+                                          : (video.isNotEmpty ? video.first : null);
+                                      if (source == null) return;
+                                      setSheetState(() {
+                                        preparing = true;
+                                        preparePercent = null;
+                                        prepareError = null;
+                                      });
+                                      try {
+                                        final path = await onPrepareWatch(source, (percent) {
+                                          if (!context.mounted) return;
+                                          setSheetState(() => preparePercent = percent);
+                                        });
+                                        if (!context.mounted) return;
+                                        final nav = Navigator.of(context);
+                                        nav.pop();
+                                        nav.push(
+                                          MaterialPageRoute<void>(
+                                            builder: (_) => PlayerScreen(
+                                              title: live.title,
+                                              url: path,
+                                              quality: source.label,
+                                              subtitles: live.subtitles,
+                                              isLocal: true,
+                                            ),
+                                          ),
+                                        );
+                                      } on WatchPrepareError catch (error) {
+                                        if (!context.mounted) return;
+                                        setSheetState(() {
+                                          preparing = false;
+                                          preparePercent = null;
+                                          prepareError = error.message;
+                                        });
+                                      } catch (_) {
+                                        if (!context.mounted) return;
+                                        setSheetState(() {
+                                          preparing = false;
+                                          preparePercent = null;
+                                          prepareError = watchPrepareFailure;
+                                        });
+                                      }
+                                    },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                                decoration: BoxDecoration(
+                                  color: SafiColors.gold.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: SafiColors.gold),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.play_circle_outline, size: 18, color: SafiColors.gold),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        preparing
+                                            ? watchPrepareLabel(preparePercent)
+                                            : watchRowLabel('جودة أقل', needsPrepare: true),
+                                        style: SafiText.label.copyWith(color: SafiColors.gold),
+                                      ),
+                                    ),
+                                    Text(
+                                      preparing ? 'بيتجهّز' : 'بدون تنزيل',
+                                      style: SafiText.meta,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (preparing) ...[
+                              const SizedBox(height: 6),
+                              LinearProgressIndicator(
+                                minHeight: 3,
+                                value: preparePercent == null ? null : (preparePercent! / 100).clamp(0, 1),
+                                backgroundColor: SafiColors.surfaceAlt,
+                                valueColor: const AlwaysStoppedAnimation<Color>(SafiColors.gold),
+                              ),
+                            ],
+                            if (prepareError != null) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                prepareError!,
+                                style: SafiText.meta.copyWith(color: SafiColors.red),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     if (playable != null)

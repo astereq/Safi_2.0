@@ -5,6 +5,7 @@ import 'package:safi_app/format_utils.dart';
 import 'package:safi_app/models/models.dart';
 import 'package:safi_app/services/subtitles.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
+import 'package:safi_app/widgets/download_row.dart';
 import 'package:safi_app/widgets/format_sheet.dart';
 
 MediaInfo _media({bool withSubtitles = true}) => MediaInfo(
@@ -143,5 +144,63 @@ void main() {
     await tester.tap(find.text('الترجمة'));
     await tester.pumpAndSettle();
     expect(find.text('الفيديو ده مفيهوش ترجمة.'), findsOneWidget);
+  });
+
+  test('الترجمات المتاحة بتتحفظ مع العنصر عشان تتنزّل بعدين', () {
+    final item = DownloadItem(
+      id: 'z',
+      title: 'فيديو',
+      label: '720p · MP4',
+      phase: DownloadPhase.done,
+      subtitleTracks: const <SubtitleTrack>[
+        SubtitleTrack(code: 'ar', name: 'العربية', url: 'https://example.com/ar.vtt'),
+        SubtitleTrack(code: 'en', name: 'English', auto: true, url: 'https://example.com/en.vtt'),
+      ],
+    );
+    final restored = DownloadItem.fromJson(item.toJson());
+    expect(restored.subtitleTracks.length, 2);
+    expect(restored.subtitleTracks.first.code, 'ar');
+    expect(restored.subtitleTracks.last.auto, isTrue);
+  });
+
+  testWidgets('زرار الترجمة بيظهر لملف نزل وليه لغات، وبيختفي بعد ما تتحفظ', (tester) async {
+    DownloadItem make({String? path, List<SubtitleTrack> tracks = const <SubtitleTrack>[]}) =>
+        DownloadItem(
+          id: 'r',
+          title: 'فيديو',
+          label: '720p · MP4',
+          phase: DownloadPhase.done,
+          savedPath: 'Movies/Safi/v.mp4',
+          subtitlePath: path,
+          subtitleTracks: tracks,
+        );
+    const track = SubtitleTrack(code: 'ar', name: 'العربية', url: 'https://example.com/ar.vtt');
+
+    await tester.pumpWidget(MaterialApp(
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: ListView(children: [
+            DownloadRow(item: make(tracks: const [track]), onSubtitle: () {}),
+          ]),
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(find.text('ترجمة'), findsOneWidget);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: ListView(children: [
+            DownloadRow(item: make(path: 'Movies/Safi/v.ar.vtt', tracks: const [track]), onSubtitle: () {}),
+          ]),
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(find.text('ترجمة'), findsNothing);
+    expect(find.textContaining('الترجمة معاها'), findsOneWidget);
   });
 }

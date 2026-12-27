@@ -41,7 +41,9 @@ void main() {
     test('اسم الشريط بييجي من نفس الجدول', () {
       expect(siteTitleFor(youtubeBrowserHome), 'YouTube');
       expect(siteTitleFor('https://m.facebook.com/'), 'Facebook');
-      expect(siteTitleFor('https://example.com/'), 'يوتيوب');
+      // عنوان مش في الجدول: المتصفح عنوانه «المزيد» مش يوتيوب.
+      expect(siteTitleFor('https://example.com/'), moreChipLabel);
+      expect(siteTitleFor(null), moreChipLabel);
     });
   });
 

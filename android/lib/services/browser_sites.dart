@@ -84,10 +84,12 @@ const String moreChipLabel = 'المزيد';
 /// لون شريحة «المزيد» في صف المواقع.
 const Color moreChipColor = SafiColors.gold;
 
-/// اسم الشريحة اللي العنوان ده بتاعها، أو اسم يوتيوب لو العنوان مش في الجدول.
-String siteTitleFor(String url) {
+/// اسم الشريحة اللي العنوان ده بتاعها، أو «المزيد» لما يكون المتصفح اتفتح
+/// من غير عنوان أصلًا.
+String siteTitleFor(String? url) {
+  if (url == null) return moreChipLabel;
   for (final site in browserSites) {
     if (site.url == url) return site.name;
   }
-  return 'يوتيوب';
+  return moreChipLabel;
 }

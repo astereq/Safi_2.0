@@ -17,7 +17,7 @@ class YoutubeBrowserScreen extends StatefulWidget {
     super.key,
     required this.onOpenExternal,
     required this.onClose,
-    this.initialUrl = youtubeBrowserHome,
+    this.initialUrl,
     this.title = 'يوتيوب',
   });
 
@@ -27,7 +27,9 @@ class YoutubeBrowserScreen extends StatefulWidget {
   /// إغلاق المتصفح والرجوع للتطبيق.
   final VoidCallback onClose;
 
-  final String initialUrl;
+  /// العنوان اللي المتصفح بيفتحه على طول. null يعني صفحة بداية فيها مكان
+  /// تكتب فيه أي موقع (مسار «المزيد»).
+  final String? initialUrl;
 
   /// اسم الموقع اللي بيظهر في الشريط العلوي.
   final String title;
@@ -50,10 +52,12 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
   void initState() {
     super.initState();
     // على الويب مفيش WebView: بنقول السطر ونسيب زرار المتصفح.
-    if (!kIsWeb) _create();
+    // من غير عنوان مفيش تحميل: صفحة البداية هي اللي بتبدأ.
+    final url = widget.initialUrl;
+    if (!kIsWeb && url != null) _create(url);
   }
 
-  void _create() {
+  void _create(String url) {
     final controller = WebViewController.fromPlatformCreationParams(
       const PlatformWebViewControllerCreationParams(),
     );
@@ -100,7 +104,7 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
           },
         ),
       )
-      ..loadRequest(Uri.parse(widget.initialUrl));
+      ..loadRequest(Uri.parse(url));
     _controller = controller;
   }
 
@@ -134,7 +138,29 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
     _controller?.reload();
   }
 
-  void _openExternal() => widget.onOpenExternal(_currentUrl ?? widget.initialUrl);
+  void _openExternal() {
+    final url = _currentUrl ?? widget.initialUrl;
+    if (url == null) return;
+    widget.onOpenExternal(url);
+  }
+
+  /// من صفحة البداية: بننشئ المتصفح على العنوان اللي المستخدم كتبه.
+  void _startFrom(String url) {
+    if (kIsWeb) {
+      widget.onOpenExternal(url);
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _failed = false;
+      _currentUrl = url;
+    });
+    if (_controller == null) {
+      _create(url);
+    } else {
+      _controller!.loadRequest(Uri.parse(url));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -146,12 +172,13 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
       },
       child: BrowserChrome(
         title: widget.title,
+        startPanel: controller == null ? BrowserStartPanel(onSubmit: _startFrom) : null,
         surface: controller == null
             ? const ColoredBox(color: SafiColors.background)
             : WebViewWidget(controller: controller),
         loading: _loading && !_failed,
         firstLoad: !_painted,
-        failed: _failed || kIsWeb,
+        failed: _failed,
         canGoBack: _canGoBack,
         onBack: _handleBack,
         onReload: _reload,

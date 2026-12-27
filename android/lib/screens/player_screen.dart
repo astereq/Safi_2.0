@@ -21,12 +21,16 @@ class PlayerScreen extends StatefulWidget {
     required this.url,
     this.quality,
     this.subtitles = const <SubtitleTrack>[],
+    this.isLocal = false,
   });
 
   final String title;
   final String url;
   final String? quality;
   final List<SubtitleTrack> subtitles;
+
+  /// الملف محلي على الجهاز (نسخة مشاهدة اتحضّرت) بدل ستريم على النت.
+  final bool isLocal;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -56,7 +60,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _open() async {
-    final controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+    final controller = widget.isLocal
+        ? VideoPlayerController.file(File(widget.url))
+        : VideoPlayerController.networkUrl(Uri.parse(widget.url));
     _controller = controller;
     try {
       await controller.initialize();

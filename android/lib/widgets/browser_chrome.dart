@@ -22,6 +22,7 @@ class BrowserChrome extends StatelessWidget {
     required this.onClose,
     this.title = 'يوتيوب',
     this.firstLoad = false,
+    this.startPanel,
   });
 
   /// الـWebView نفسه، أو أي حاجة بتتحط مكانه.
@@ -48,6 +49,10 @@ class BrowserChrome extends StatelessWidget {
   /// اسم الموقع اللي مفتوح، من نفس جدول الشرائح.
   final String title;
 
+  /// صفحة البداية بدل الصفحة نفسها: بتظهر لما المتصفح يتفتح من غير عنوان
+  /// («المزيد»)، والمستخدم بيكتب أو بيلصق أي موقع.
+  final Widget? startPanel;
+
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
@@ -73,7 +78,9 @@ class BrowserChrome extends StatelessWidget {
                 : null,
           ),
           Expanded(
-            child: failed
+            child: startPanel != null && !failed
+                ? startPanel!
+                : failed
                 ? _FailurePanel(onOpenExternal: onOpenExternal)
                 : Stack(
                     fit: StackFit.expand,
@@ -241,6 +248,114 @@ class _FailurePanel extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// صفحة بداية المتصفح لما يتفتح من غير عنوان: مكان تكتب أو تلصق فيه أي موقع.
+///
+/// مش قايمة مواقع ولا اختصار ليوتيوب: المستخدم بيكتب اللي هو عايزه، والصفحة
+/// بتروح له في نفس المتصفح. أي حاجة مش http/https بتترفض في صمت.
+class BrowserStartPanel extends StatefulWidget {
+  const BrowserStartPanel({super.key, required this.onSubmit});
+
+  /// بيتنده بالعنوان بعد التحقق منه.
+  final ValueChanged<String> onSubmit;
+
+  @override
+  State<BrowserStartPanel> createState() => BrowserStartPanelState();
+}
+
+class BrowserStartPanelState extends State<BrowserStartPanel> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  /// بيحوّل اللي اتكتب لعنوان كامل: «example.com» بتتحوّل لـhttps، واليوزر
+  /// اللي بيلصق عنوان كامل بيتسيب زي ما هو.
+  static String? normalize(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    final withScheme = text.contains('://') ? text : 'https://$text';
+    final uri = Uri.tryParse(withScheme);
+    if (uri == null || uri.host.isEmpty) return null;
+    if (BrowserPolicy.decide(withScheme) != BrowserNavDecision.follow) return null;
+    return withScheme;
+  }
+
+  void _submit() {
+    final url = normalize(_controller.text);
+    if (url == null) return;
+    widget.onSubmit(url);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 28, 20, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'افتح أي موقع',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: SafiColors.text),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'اكتب أو الصق عنوان الموقع، وهيفتح هنا في نفس المتصفح.',
+            style: TextStyle(fontSize: 11.5, height: 1.6, color: SafiColors.muted),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(SafiRadius.small),
+              border: Border.all(color: SafiColors.edge),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: TextField(
+              controller: _controller,
+              textDirection: TextDirection.ltr,
+              keyboardType: TextInputType.url,
+              textInputAction: TextInputAction.go,
+              onSubmitted: (_) => _submit(),
+              style: const TextStyle(fontSize: 13, color: SafiColors.text),
+              decoration: const InputDecoration(
+                hintText: 'example.com',
+                hintStyle: TextStyle(fontSize: 13, color: SafiColors.muted),
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: EdgeInsets.symmetric(vertical: 13),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          InkWell(
+            onTap: _submit,
+            borderRadius: BorderRadius.circular(SafiRadius.small),
+            child: Container(
+              height: 42,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: SafiColors.gold,
+                borderRadius: BorderRadius.circular(SafiRadius.small),
+              ),
+              child: const Text(
+                'افتح',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF14100A),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

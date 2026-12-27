@@ -107,6 +107,7 @@ class DownloadItem {
     this.extras = const <DownloadOption>[],
     this.subtitle,
     this.subtitlePath,
+    this.subtitleTracks = const <SubtitleTrack>[],
   });
 
   String id;
@@ -140,10 +141,14 @@ class DownloadItem {
 
   /// الترجمة اللي المستخدم اختارها في شيت الجودة. نفس مصدر الترجمات اللي
   /// المشغّل بيستخدمه، ومختارة قبل التنزيل مش بعده.
-  final SubtitleTrack? subtitle;
+  SubtitleTrack? subtitle;
 
   /// مسار ملف الترجمة بعد ما اتحفظ جنب الفيديو.
   String? subtitlePath;
+
+  /// كل الترجمات اللي كانت متاحة للفيديو وقت التنزيل. بتتحفظ عشان تقدر
+  /// تضيف ترجمة لملف نزل خلاص من غير ما تفحص الرابط تاني.
+  final List<SubtitleTrack> subtitleTracks;
 
   /// حالة الترجمة بعد ما التنزيل يخلص: null (مطلبتش)، أو 'manual'
   /// (ترجمة منشورة)، أو 'auto' (ترجمة يوتيوب التلقائية)، أو 'none' (مطلوبة
@@ -215,7 +220,29 @@ class DownloadItem {
         'subtitleAuto': subtitle?.auto,
         'subtitleUrl': subtitle?.url,
         'subtitlePath': subtitlePath,
+        'subtitleTracks': subtitleTracks
+            .map((track) => <String, dynamic>{
+                  'code': track.code,
+                  'name': track.name,
+                  'auto': track.auto,
+                  'url': track.url,
+                })
+            .toList(),
       };
+
+  /// كل الترجمات المحفوظة مع العنصر (ممكن تكون فاضية).
+  static List<SubtitleTrack> _tracksFromJson(Map<String, dynamic> json) {
+    final raw = json['subtitleTracks'];
+    if (raw is! List) return const <SubtitleTrack>[];
+    final tracks = <SubtitleTrack>[];
+    for (final entry in raw) {
+      if (entry is! Map) continue;
+      final track = SubtitleTrack.fromMap(Map<String, dynamic>.from(entry));
+      if (track.code.isEmpty) continue;
+      tracks.add(track);
+    }
+    return tracks;
+  }
 
   /// الترجمة المحفوظة مع العنصر، أو null لو العنصر اتنزّل من غير ترجمة.
   static SubtitleTrack? _subtitleFromJson(Map<String, dynamic> json) {
@@ -265,6 +292,7 @@ class DownloadItem {
       expectedBytes: json['expectedBytes'] is num ? (json['expectedBytes'] as num).toInt() : null,
       subtitle: _subtitleFromJson(json),
       subtitlePath: json['subtitlePath'] is String ? json['subtitlePath'] as String : null,
+      subtitleTracks: _tracksFromJson(json),
       stagingKey: json['stagingKey'] is String ? json['stagingKey'] as String : null,
       extras: json['extras'] is List
           ? (json['extras'] as List)

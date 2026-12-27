@@ -17,7 +17,6 @@ import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/youtube_screen.dart';
 import 'services/app_launcher.dart';
-import 'services/browser_policy.dart';
 import 'services/browser_sites.dart';
 import 'services/error_mapper.dart';
 import 'services/queue_manager.dart';
@@ -26,6 +25,7 @@ import 'services/storage_service.dart';
 import 'services/subtitles.dart';
 import 'services/update_route.dart';
 import 'services/update_service.dart';
+import 'services/watch_prepare.dart';
 import 'services/url_validator.dart';
 import 'services/ytdlp_service.dart';
 import 'services/youtube_links.dart';
@@ -426,7 +426,138 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
   }
 
+  /// بيبدأ مهمة التجهيز ويربطها بمعرّفها، وأي فشل في البداية بيرجع للمستخدم
+  /// كخطأ واحد مفهوم بدل ما يفضل مستني للأبد.
+  Future<void> _startWatchJob(
+    FormatOption option,
+    Completer<String> completer,
+    void Function(double percent) onProgress,
+  ) async {
+    final url = _lastUrl.trim();
+    if (url.isEmpty) {
+      if (!completer.isCompleted) {
+        completer.completeError(const WatchPrepareError('افتح الفيديو تاني، الرابط مش متاح.'));
+      }
+      return;
+    }
+    try {
+      final jobId = await _service.startDownload(
+        url: url,
+        option: option,
+        folder: _folder,
+        wifiOnly: _wifiOnly,
+        prepareOnly: true,
+      );
+      _watchJobs[jobId] = (completer, onProgress);
+    } catch (error) {
+      if (!completer.isCompleted) {
+        completer.completeError(
+          WatchPrepareError(error is YtdlpUnavailable ? error.message : watchPrepareFailure),
+        );
+      }
+    }
+  }
+
+  /// مهام التجهيز للمشاهدة: معرّف المهمة ← (الانتظار، تحديث النسبة).
+  final Map<String, (Completer<String>, void Function(double))> _watchJobs =
+      <String, (Completer<String>, void Function(double))>{};
+
+  /// مشاهدة قبل التنزيل: بنجهّز نسخة مدموجة في الكاش ونرجّع مسارها،
+  /// وبعدها المشغّل بيشغّلها من الجهاز. مفيش أي حاجة بتطلع من التطبيق.
+  Future<String> prepareForWatch(FormatOption option, void Function(double percent) onProgress) {
+    final completer = Completer<String>();
+    unawaited(_startWatchJob(option, completer, onProgress));
+    return completer.future.timeout(
+      const Duration(minutes: 6),
+      onTimeout: () => throw const WatchPrepareError(
+        'التجهيز أخد وقت طويل. نزّله من القايمة تحت وشوفه من المكتبة.',
+      ),
+    );
+  }
+
+  /// ترجمة لملف نزل خلاص: بنعرض اللغات اللي كانت متاحة وقت التنزيل،
+  /// والمختارة بتتحفظ جنب الفيديو بنفس مسار التنزيل.
+  Future<void> _pickSubtitleFor(DownloadItem item) async {
+    final tracks = item.subtitleTracks;
+    if (tracks.isEmpty || item.subtitlePath != null) return;
+    final picked = await showModalBottomSheet<SubtitleTrack>(
+      context: context,
+      backgroundColor: SafiColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 6),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text('اختار الترجمة', style: SafiText.section),
+              ),
+            ),
+            for (final track in tracks)
+              InkWell(
+                onTap: () => Navigator.of(sheetContext).pop(track),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.subtitles_outlined, size: 17, color: SafiColors.gold),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(track.label,
+                            style: const TextStyle(fontSize: 13, color: SafiColors.text)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(height: 10),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    item.subtitle = picked;
+    await _saveSubtitleSidecar(item);
+    if (mounted) setState(() {});
+  }
+
   void _onProgress(Map<String, dynamic> event) {
+    // تجهيز للمشاهدة: بياخد الأحداث بدل ما يدخل في قايمة التنزيلات.
+    final watchJobId = event['jobId'] as String?;
+    final watch = watchJobId == null ? null : _watchJobs[watchJobId];
+    if (watch != null) {
+      final (completer, onProgress) = watch;
+      final status = event['status'] as String?;
+      if (status == 'done') {
+        final files = event['files'];
+        final raw = files is List && files.isNotEmpty ? files.first : null;
+        final path = raw is String && raw.isNotEmpty ? raw : null;
+        _watchJobs.remove(watchJobId);
+        if (path == null) {
+          if (!completer.isCompleted) {
+            completer.completeError(const WatchPrepareError(watchPrepareFailure));
+          }
+        } else if (!completer.isCompleted) {
+          completer.complete(path);
+        }
+        return;
+      }
+      if (status == 'error' || status == 'cancelled') {
+        _watchJobs.remove(watchJobId);
+        if (!completer.isCompleted) {
+          completer.completeError(const WatchPrepareError(watchPrepareFailure));
+        }
+        return;
+      }
+      final percent = (event['percent'] as num?)?.toDouble();
+      if (percent != null) onProgress(percent);
+      return;
+    }
     // تحديث قايمة الجودات: عميل تاني رجّع صورة أكمل من اللي اتعرضت.
     if (event['type'] == 'formats') {
       final url = event['url'] as String?;
@@ -673,7 +804,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   ///
   /// المسار ده مابيلمسش محرك التنزيل خالص: الصفحة هي اللي بتشغّل الفيديو.
   /// أي تاب تاني في الشريط بيقفل المتصفح ويروح للتاب.
-  void _openBrowser([String url = youtubeBrowserHome]) {
+  void _openBrowser([String? url]) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (routeContext) => Scaffold(
@@ -944,6 +1075,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       expectedBytes: option.sizeBytes,
       extras: effectiveExtras,
       subtitle: subtitle,
+      subtitleTracks: media.subtitles,
     );
     // العنصر بيتضاف في آخر القائمة، فترتيب القائمة هو ترتيب الطابور.
     setState(() => _downloads.add(item));
@@ -1200,6 +1332,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       preferAudio: preferAudio,
       mediaNotifier: _mediaNotifier,
       onStart: _startDownload,
+      onPrepareWatch: prepareForWatch,
     );
   }
 
@@ -1531,6 +1664,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 loadingMore: _searchMore,
                 resultsDone: _searchDone,
                 onOpenYoutube: _openYoutube,
+                onPrepareWatch: prepareForWatch,
               ),
               DownloadsScreen(
                 folders: _folders,
@@ -1545,6 +1679,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 onResume: _resumeDownload,
                 onMoveUp: (item) => _moveQueued(item, -1),
                 onMoveDown: (item) => _moveQueued(item, 1),
+                onSubtitle: _pickSubtitleFor,
                 canMoveUp: (item) => _queue.canMoveUp(_downloads, item),
                 canMoveDown: (item) => _queue.canMoveDown(_downloads, item),
               ),

@@ -138,6 +138,9 @@ class YtdlpService {
     int? expectedBytes,
     String? stagingKey,
     bool resume = false,
+    /// مشاهدة قبل التنزيل: نفس التنزيل والدمج، بس الملف بيفضل في الكاش
+    /// وبيرجع مساره بدل ما يتنشر في الجاليري.
+    bool prepareOnly = false,
     List<DownloadOption> extras = const <DownloadOption>[],
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
@@ -155,6 +158,7 @@ class YtdlpService {
         'folder': folder,
         'stagingKey': stagingKey,
         'resume': resume,
+        'prepareOnly': prepareOnly,
         'extraOptions': extras.map((option) => option.toJson()).toList(),
       });
       return jobId ?? 'job-unknown';

@@ -22,6 +22,7 @@ class DownloadsScreen extends StatefulWidget {
     required this.onResume,
     required this.onMoveUp,
     required this.onMoveDown,
+    required this.onSubtitle,
     required this.canMoveUp,
     required this.canMoveDown,
   });
@@ -38,6 +39,9 @@ class DownloadsScreen extends StatefulWidget {
   final ValueChanged<DownloadItem> onResume;
   final ValueChanged<DownloadItem> onMoveUp;
   final ValueChanged<DownloadItem> onMoveDown;
+
+  /// جلب ترجمة لملف نزل خلاص.
+  final ValueChanged<DownloadItem> onSubtitle;
   final bool Function(DownloadItem item) canMoveUp;
   final bool Function(DownloadItem item) canMoveDown;
 
@@ -327,6 +331,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           onMoveUp: widget.canMoveUp(item) ? () => widget.onMoveUp(item) : null,
                           onMoveDown: widget.canMoveDown(item) ? () => widget.onMoveDown(item) : null,
                           onDetails: () => _showDetails(item),
+                          onSubtitle: item.subtitlePath == null && item.subtitleTracks.isNotEmpty
+                              ? () => widget.onSubtitle(item)
+                              : null,
                         ),
                       // الشرح ده بيتشال وقت البحث عشان النتيجة تبان على طول.
                       if (_query.trim().isEmpty)

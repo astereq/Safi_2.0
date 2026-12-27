@@ -44,6 +44,7 @@ class HomeScreen extends StatelessWidget {
     this.resultsDone = false,
     this.busyResultId,
     required this.onOpenYoutube,
+    this.onPrepareWatch,
   });
 
   /// رابط لاقاه التطبيق في الحافظة، ومعروض في بانر فوق عشان يبان من غير سكرول.
@@ -79,6 +80,10 @@ class HomeScreen extends StatelessWidget {
 
   /// بيفتح تاب يوتيوب: سرد قناة أو قائمة تشغيل، اختيار فيديوهات، وتنزيلهم.
   final VoidCallback onOpenYoutube;
+
+  /// تجهيز نسخة للمشاهدة جوّه التطبيق من كارت الفيديو.
+  final Future<String> Function(FormatOption option, void Function(double percent) onProgress)?
+      onPrepareWatch;
 
   /// فيه تحديث فعلي للتطبيق؟ الكارت بيظهر بس لما تكون القيمة دي true.
   final bool updateAvailable;
@@ -175,6 +180,7 @@ class HomeScreen extends StatelessWidget {
                   folder: folder,
                   folders: folders,
                   onStart: onStartDownload,
+                  onPrepareWatch: onPrepareWatch,
                 ),
                 onOpenDownloads: onOpenDownloads,
               )

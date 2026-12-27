@@ -25,6 +25,7 @@ class DownloadRow extends StatelessWidget {
     this.onMoveUp,
     this.onMoveDown,
     this.onDetails,
+    this.onSubtitle,
   });
 
   final DownloadItem item;
@@ -45,6 +46,10 @@ class DownloadRow extends StatelessWidget {
 
   /// فتح شيت التفاصيل: الضغط على اسم الملف بيفتحه.
   final VoidCallback? onDetails;
+
+  /// جلب ترجمة لملف نزل خلاص. بيظهر بس لما يكون فيه لغات متاحة ولسه
+  /// مفيش ترجمة محفوظة مع الملف.
+  final VoidCallback? onSubtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -318,6 +323,18 @@ class DownloadRow extends StatelessWidget {
               _Small(icon: Icons.folder_open_rounded, label: 'المجلد', color: SafiColors.muted, onTap: onOpenFolder),
             ],
           ),
+          // ترجمة لملف نزل خلاص: بتظهر بس لما تكون فيه لغات معروفة ولسه
+          // مفيش ترجمة محفوظة، عشان مفيش زرار بيعمل حاجة فاضية.
+          if (onSubtitle != null && item.subtitlePath == null && item.subtitleTracks.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _Small(
+              icon: Icons.subtitles_outlined,
+              label: 'ترجمة',
+              color: SafiColors.gold,
+              onTap: onSubtitle,
+              wide: true,
+            ),
+          ],
           const SizedBox(height: 8),
           _Small(
             icon: Icons.delete_outline,
