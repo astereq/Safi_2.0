@@ -800,7 +800,14 @@ class YtdlpPlugin(
         val video = all
             .filter { it.height > 0 && !it.vcodec.isNullOrEmpty() && it.vcodec != "none" }
             .groupBy { it.height }
-            .mapNotNull { (_, list) -> list.maxByOrNull { videoScore(it) } }
+            .mapNotNull { (height, list) ->
+                // جودة واطية: لو فيه ستريم جاهز فيه صورة وصوت، بناخده بدل ما
+                // نفتعل دمج مش محتاجينه. الدمج هو أكتر حاجة بتفشل على أجهزة
+                // ضعيفة أو مساحة قليلة.
+                val progressive = list.filter { hasAudio(it) }.maxByOrNull { videoScore(it) }
+                if (height <= 480 && progressive != null) progressive
+                else list.maxByOrNull { videoScore(it) }
+            }
             .sortedByDescending { it.height }
 
         for (format in video.take(8)) {
@@ -820,6 +827,7 @@ class YtdlpPlugin(
                     "fps" to format.fps,
                     "vcodec" to format.vcodec,
                     "acodec" to format.acodec,
+                    "hasAudio" to hasAudio(format),
                     "sizeBytes" to size,
                 )
             )
@@ -878,6 +886,12 @@ class YtdlpPlugin(
     }
 
     /// معدل بت الفيديو، وإلا صفر.
+    /// الستريم ده جواه صوت؟ لو أيوه، مش محتاج دمج مع مسار صوت منفصل.
+    private fun hasAudio(format: com.yausername.youtubedl_android.mapper.VideoFormat): Boolean {
+        val codec = format.acodec
+        return !codec.isNullOrEmpty() && codec != "none"
+    }
+
     private fun videoScore(format: com.yausername.youtubedl_android.mapper.VideoFormat): Double =
         format.tbr?.toDouble() ?: 0.0
 
@@ -920,14 +934,17 @@ class YtdlpPlugin(
         // فالمحتاج ضعف الحجم تقريبًا؛ الصوت محتاج هامش أقل.
         // الدمج محتاج ffmpeg. لو مش متفكّك، بنحاول نفكّه مرة واحدة، ولو
         // فشل بنوقف هنا برسالة واضحة بدل ما ننزّل جيجابايت وبعدها نفشل.
-        val willMerge = mode != "audio" && call.argument<String>("formatId")?.isNotBlank() != false
+        val formatHasAudio = call.argument<Boolean>("hasAudio") == true
+        val chosenId = call.argument<String>("formatId")
+        val willMerge = mode != "audio" && !(formatHasAudio && !chosenId.isNullOrBlank())
         if (willMerge && !ffmpegReady()) {
             prepareFfmpeg()
             if (!ffmpegReady()) {
                 result.error(
                     "NO_FFMPEG",
                     "محرك الدمج مش جاهز على الجهاز، والتنزيل ده محتاج دمج صورة وصوت. " +
-                        "افتح الإعدادات واضغط «تحديث المحرك»، أو نزّل جودة أقل مش محتاجة دمج.",
+                        "جرّب تفضّي شوية مساحة (المحرك محتاج حوالي ٤٠ م.ب) وافتح التطبيق تاني، " +
+                        "أو اختار جودة أقل زي 240p أو 360p.",
                     null,
                 )
                 return
@@ -1015,6 +1032,8 @@ class YtdlpPlugin(
                 val embedSubs = extraList?.any { it["key"] == "--embed-subs" } == true
                 // المستخدم وافق على الترجمة التلقائية بنفسه من الواجهة.
                 val subtitleAuto = call.argument<Boolean>("subtitleAuto") == true
+                // الستريم المختار جواه صوت خلاص؟ ساعتها مفيش دمج خالص.
+                val formatHasAudio = call.argument<Boolean>("hasAudio") == true
 
                 fun makeRequest(forceSingle: Boolean, outDir: File): YoutubeDLRequest {
                     val request = YoutubeDLRequest(target)
@@ -1048,6 +1067,7 @@ class YtdlpPlugin(
                         //    بـVP9/AV1، والاتنين مش مسموحين في mp4، وده اللي
                         //    كان بيوقّف الدمج.
                         val selector = when {
+                            !formatId.isNullOrBlank() && formatHasAudio -> formatId
                             !formatId.isNullOrBlank() -> "$formatId+ba/$formatId"
                             height != null ->
                                 "bv*[height<=$height][vcodec^=avc1]+ba[ext=m4a]/" +

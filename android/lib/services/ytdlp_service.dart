@@ -114,6 +114,7 @@ class YtdlpService {
         'mode': option.kind == FormatKind.audio ? 'audio' : 'video',
         'height': option.height,
         'formatId': option.formatId,
+        'hasAudio': option.hasAudio,
         'audioFormat': option.audioFormat,
         'audioQuality': option.audioQuality,
         'folder': folder,
@@ -365,6 +366,7 @@ class YtdlpService {
           formatId: map['formatId'] as String?,
           audioFormat: map['audioFormat'] as String?,
           audioQuality: map['audioQuality'] as String?,
+          hasAudio: map['hasAudio'] == true,
         ),
       );
     }

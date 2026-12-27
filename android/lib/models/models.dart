@@ -11,6 +11,7 @@ class FormatOption {
     this.formatId,
     this.audioFormat,
     this.audioQuality,
+    this.hasAudio = false,
   });
 
   final String id;
@@ -22,6 +23,9 @@ class FormatOption {
   final String? formatId;
   final String? audioFormat;
   final String? audioQuality;
+
+  /// الستريم ده جواه صوت: ساعتها مش محتاج دمج مع مسار صوت منفصل.
+  final bool hasAudio;
 }
 
 class MediaInfo {
