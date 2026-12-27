@@ -18,6 +18,7 @@ class YoutubeBrowserScreen extends StatefulWidget {
     required this.onOpenExternal,
     required this.onClose,
     this.initialUrl = youtubeBrowserHome,
+    this.title = 'يوتيوب',
   });
 
   /// بيفتح نفس الصفحة في متصفح الجهاز (كروم): مسار بديل، مش بديل للصفحة.
@@ -27,6 +28,9 @@ class YoutubeBrowserScreen extends StatefulWidget {
   final VoidCallback onClose;
 
   final String initialUrl;
+
+  /// اسم الموقع اللي بيظهر في الشريط العلوي.
+  final String title;
 
   @override
   State<YoutubeBrowserScreen> createState() => _YoutubeBrowserScreenState();
@@ -141,6 +145,7 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
         if (!didPop) _handleBack();
       },
       child: BrowserChrome(
+        title: widget.title,
         surface: controller == null
             ? const ColoredBox(color: SafiColors.background)
             : WebViewWidget(controller: controller),

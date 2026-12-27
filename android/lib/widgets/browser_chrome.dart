@@ -20,6 +20,7 @@ class BrowserChrome extends StatelessWidget {
     required this.onReload,
     required this.onOpenExternal,
     required this.onClose,
+    this.title = 'يوتيوب',
     this.firstLoad = false,
   });
 
@@ -44,6 +45,9 @@ class BrowserChrome extends StatelessWidget {
   final VoidCallback onOpenExternal;
   final VoidCallback onClose;
 
+  /// اسم الموقع اللي مفتوح، من نفس جدول الشرائح.
+  final String title;
+
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
@@ -51,6 +55,7 @@ class BrowserChrome extends StatelessWidget {
       child: Column(
         children: [
           _BrowserTopBar(
+            title: title,
             canGoBack: canGoBack,
             onBack: onBack,
             onReload: onReload,
@@ -86,6 +91,7 @@ class BrowserChrome extends StatelessWidget {
 
 class _BrowserTopBar extends StatelessWidget {
   const _BrowserTopBar({
+    required this.title,
     required this.canGoBack,
     required this.onBack,
     required this.onReload,
@@ -93,6 +99,7 @@ class _BrowserTopBar extends StatelessWidget {
     required this.onClose,
   });
 
+  final String title;
   final bool canGoBack;
   final VoidCallback onBack;
   final VoidCallback onReload;
@@ -116,9 +123,9 @@ class _BrowserTopBar extends StatelessWidget {
             tooltip: 'إغلاق',
             onPressed: onClose,
           ),
-          const Flexible(
+          Flexible(
             child: Text(
-              'يوتيوب',
+              title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(

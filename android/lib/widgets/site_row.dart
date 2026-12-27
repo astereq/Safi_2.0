@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../services/browser_sites.dart';
 import '../theme/app_theme.dart';
 
-/// صف المواقع: كل واحد بيفتح تطبيقه (أو المتصفح)، وآخر واحد بيفتح الإعدادات.
+/// صف المواقع: كل شريحة بتفتح موقعها في المتصفح الداخلي، وآخر شريحة «المزيد».
+///
+/// الأسماء والعناوين من جدول واحد في `browser_sites.dart`، فالشريحة واللي
+/// بتفتحه مايقدروش يتفرّقوا.
 ///
 /// الشكل الجديد: شرائح زجاجية بنقطة لون الموقع بدل دواير كبيرة.
 class SiteRow extends StatelessWidget {
@@ -11,18 +15,6 @@ class SiteRow extends StatelessWidget {
   final ValueChanged<String> onOpen;
   final VoidCallback onMore;
 
-  static const _sites = <({String name, Color color, String glyph, String url})>[
-    (name: 'YouTube', color: Color(0xFFFF2D2D), glyph: '\u25B6', url: 'https://www.youtube.com'),
-    (name: 'Facebook', color: Color(0xFF1877F2), glyph: 'f', url: 'https://www.facebook.com'),
-    (name: 'TikTok', color: Color(0xFF16181A), glyph: '\u266A', url: 'https://www.tiktok.com'),
-    (name: 'Instagram', color: Color(0xFFE1306C), glyph: '\u25CE', url: 'https://www.instagram.com'),
-    (name: 'X', color: Color(0xFF16181A), glyph: 'X', url: 'https://x.com'),
-    (name: 'Vimeo', color: Color(0xFF1AB7EA), glyph: 'V', url: 'https://vimeo.com'),
-    (name: 'SoundCloud', color: Color(0xFFFF5500), glyph: '\u2601', url: 'https://soundcloud.com'),
-    (name: 'Twitch', color: Color(0xFF9146FF), glyph: '\u25B7', url: 'https://www.twitch.tv'),
-    (name: 'المزيد', color: SafiColors.gold, glyph: '\u2022\u2022\u2022', url: ''),
-  ];
-
   @override
   Widget build(BuildContext context) {
     return SizedBox(
@@ -30,14 +22,14 @@ class SiteRow extends StatelessWidget {
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 18),
-        itemCount: _sites.length,
+        itemCount: browserSites.length + 1,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
-          final site = _sites[index];
-          final isMore = index == _sites.length - 1;
+          final isMore = index == browserSites.length;
+          final site = isMore ? null : browserSites[index];
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => isMore ? onMore() : onOpen(site.url),
+            onTap: () => isMore ? onMore() : onOpen(site!.url),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               alignment: Alignment.center,
@@ -55,14 +47,14 @@ class SiteRow extends StatelessWidget {
                     width: 7,
                     height: 7,
                     decoration: BoxDecoration(
-                      color: isMore ? SafiColors.gold : site.color,
+                      color: isMore ? SafiColors.gold : site!.color,
                       shape: BoxShape.circle,
                       border: isMore ? null : Border.all(color: const Color(0x33FFFFFF)),
                     ),
                   ),
                   const SizedBox(width: 7),
                   Text(
-                    site.name,
+                    isMore ? moreChipLabel : site!.name,
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,

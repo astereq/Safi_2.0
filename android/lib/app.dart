@@ -14,6 +14,8 @@ import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/youtube_screen.dart';
 import 'services/app_launcher.dart';
+import 'services/browser_policy.dart';
+import 'services/browser_sites.dart';
 import 'services/error_mapper.dart';
 import 'services/queue_manager.dart';
 import 'services/share_service.dart';
@@ -619,7 +621,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   ///
   /// المسار ده مابيلمسش محرك التنزيل خالص: الصفحة هي اللي بتشغّل الفيديو.
   /// أي تاب تاني في الشريط بيقفل المتصفح ويروح للتاب.
-  void _openBrowser() {
+  void _openBrowser([String url = youtubeBrowserHome]) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (routeContext) => Scaffold(
@@ -627,7 +629,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           body: SafeArea(
             bottom: false,
             child: YoutubeBrowserScreen(
-              onOpenExternal: _openSite,
+              initialUrl: url,
+              title: siteTitleFor(url),
+              onOpenExternal: _openExternal,
               onClose: () => Navigator.of(routeContext).maybePop(),
             ),
           ),
@@ -1116,8 +1120,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       );
   }
 
-  /// صف المواقع: بيفتح تطبيق الموقع لو مسجّل، وإلا المتصفح.
-  Future<void> _openSite(String url) async {
+  /// صف المواقع: كل شريحة بتفتح موقعها في المتصفح الداخلي، بنفس الشريط
+  /// السفلي. المسار ده مابيلمسش المحرك خالص.
+  void _openSite(String url) => _openBrowser(url);
+
+  /// فتح نفس الرابط في متصفح الجهاز: المسار البديل الوحيد من جوّه المتصفح.
+  Future<void> _openExternal(String url) async {
     final opened = await AppLauncher.open(url);
     if (!opened) _snack('مش قادر أفتح الرابط ده على الجهاز.');
   }
