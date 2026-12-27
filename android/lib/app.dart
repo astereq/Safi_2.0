@@ -140,6 +140,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   UpdateInfo? _updateInfo;
   String? _updateError;
   bool _installingUpdate = false;
+
+  /// آخر مرة اتفحص فيها التحديث، عشان الفحص على الرجوع للتطبيق مايبقاش
+  /// طلب في كل مرة.
+  DateTime? _lastUpdateCheck;
   /// نسبة تنزيل التحديث (٠ لـ١) لما يكون شغّال، وnull في أي وقت تاني.
   double? _updateProgress;
   Timer? _updatePoll;
@@ -289,6 +293,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkClipboard();
+      // التطبيق ممكن يفضل مفتوح ساعات وفيه بناء جديد اتنشر: بنعيد الفحص
+      // عند الرجوع، مرة كل ١٠ دقايق بالكتير.
+      final last = _lastUpdateCheck;
+      final stale = last == null || DateTime.now().difference(last).inMinutes >= 10;
+      if (stale && _updateStatus != UpdateCheckStatus.checking && !_installingUpdate) {
+        _checkForUpdate();
+      }
     }
   }
 
@@ -1434,6 +1445,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _updateError = null;
     });
     final result = await UpdateService().check();
+    _lastUpdateCheck = DateTime.now();
     if (!mounted) return;
     setState(() {
       _updateStatus = result.status;
