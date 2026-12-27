@@ -85,9 +85,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// سادة، عشان مايبانش محتوى التطبيق قبل القفل في أول فتح.
   bool _ready = false;
 
-  /// التطبيق خرج للخلفية فعلًا؟ عشان القفل مايظهرش على حوار جوه التطبيق.
-  bool _wentToBackground = false;
-
   /// صفحة الترحيب: أول تشغيل بس، مرة واحدة في العمر، ومن غير تمويه قبلها.
   bool _welcomePending = false;
   bool _searching = false;
@@ -182,22 +179,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// الرجوع للتطبيق: قفل التمويه تاني + كشف الروابط (اختياري).
+  /// الرجوع للتطبيق من الخلفية: كشف الروابط بس (اختياري).
   ///
-  /// القفل بيرجع لما التطبيق يخرج للخلفية فعلًا (paused)، مش لما يبان حوار
-  /// أو لوحة مفاتيح جوه التطبيق، ومش لما المستخدم يتنقّل بين شاشاته.
+  /// شاشة التمويه مش بتترجع هنا: هي بتظهر في الفتح البارد بس (التطبيق
+  /// بيتقفل خالص ويتفتح تاني)، والرجوع من تطبيق تاني بيسيب الشاشة زي ما هي.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
-      _wentToBackground = true;
-      return;
-    }
     if (state == AppLifecycleState.resumed) {
-      if (_wentToBackground && _ready && !_veilVisible && !_welcomePending) {
-        // القفل بيرجع، والتاب اللي كان مفتوح بيفضل زي ما هو.
-        setState(() => _veilVisible = true);
-      }
-      _wentToBackground = false;
       _checkClipboard();
     }
   }

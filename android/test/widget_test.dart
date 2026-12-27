@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -65,5 +66,36 @@ void main() {
     expect(find.text('Safi'), findsOneWidget);
     // الترحيب مابيرجعش تاني، مهما فتحت.
     expect(find.text('يلا نبدأ'), findsNothing);
+  });
+
+  testWidgets('الرجوع من الخلفية مابيرجّعش شاشة التمويه', (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{'welcome.done.v1': true});
+    await tester.pumpWidget(const SafiApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('صليت'));
+    await tester.pumpAndSettle();
+    expect(find.text('Safi'), findsOneWidget);
+
+    // خرج لتطبيق تاني ورجع: الشاشة تفضل زي ما هي، من غير قفل.
+    for (final state in <AppLifecycleState>[
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+      await tester.pump();
+    }
+    for (final state in <AppLifecycleState>[
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('صلّي على النبي ﷺ'), findsNothing);
+    expect(find.text('Safi'), findsOneWidget);
   });
 }
