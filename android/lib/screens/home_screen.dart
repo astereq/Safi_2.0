@@ -8,6 +8,7 @@ import '../widgets/format_sheet.dart';
 import '../widgets/media_card.dart';
 import '../widgets/search_field.dart';
 import '../widgets/search_results.dart';
+import '../widgets/contact_sheet.dart';
 import '../widgets/site_row.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -164,6 +165,23 @@ class HomeScreen extends StatelessWidget {
                 'الفيديو في ${folders.video} (الجاليري) والصوت في ${folders.audio} (الموسيقى والملفات) · بدون إعلانات ولا تتبع',
                 textAlign: TextAlign.center,
                 style: SafiText.meta.copyWith(fontSize: 10.5),
+              ),
+            ),
+            // سطر هادي: مش إعلان، ومش زرار كبير — بيفتح نفس شيت التواصل.
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Center(
+                child: InkWell(
+                  onTap: () => showContactSheet(context),
+                  borderRadius: BorderRadius.circular(8),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Text(
+                      'فيه حاجة مش شغالة؟ كلّمني',
+                      style: TextStyle(fontSize: 10.5, color: SafiColors.muted),
+                    ),
+                  ),
+                ),
               ),
             ),
           ],

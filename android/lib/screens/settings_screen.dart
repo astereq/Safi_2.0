@@ -5,6 +5,7 @@ import '../format_utils.dart';
 import '../services/update_service.dart';
 import '../services/ytdlp_service.dart';
 import 'privacy_screen.dart';
+import '../widgets/contact_sheet.dart';
 import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -299,6 +300,14 @@ class SettingsScreen extends StatelessWidget {
                 progress: updateProgress,
                   onInstall: onInstallUpdate,
               ),
+            ),
+            // نقطة التواصل: صف واحد هادي، وبيفتح شيت فيه واتساب وتيليجرام.
+            // مفيش أي طلب شبكة من التطبيق نفسه.
+            _ActionRow(
+              label: 'كلّم المطوّر',
+              hint: 'سؤال أو اقتراح أو مشكلة؟ ابعتلي.',
+              icon: Icons.mail_outline_rounded,
+              onTap: () => showContactSheet(context),
             ),
           ],
         ),
