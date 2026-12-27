@@ -38,6 +38,33 @@ class EngineUpdate {
   bool get wasAlreadyCurrent => status == 'ALREADY_UP_TO_DATE';
 }
 
+/// تشخيص الجهاز لصفحة الأدمن: من الجهاز نفسه، مش من الذاكرة.
+class Diagnostics {
+  const Diagnostics({
+    required this.ytdlp,
+    required this.ffmpegBinary,
+    required this.ffmpegDir,
+    required this.ffmpegBinList,
+    required this.freeBytes,
+    required this.stagingPath,
+    required this.lastStage,
+    required this.lastSelector,
+    required this.lastError,
+    required this.report,
+  });
+
+  final String? ytdlp;
+  final bool ffmpegBinary;
+  final bool ffmpegDir;
+  final String ffmpegBinList;
+  final int freeBytes;
+  final String stagingPath;
+  final String lastStage;
+  final String lastSelector;
+  final String lastError;
+  final String report;
+}
+
 /// يُرمى عندما لا يكون محرك التنزيل متاحًا على الجهاز.
 class YtdlpUnavailable implements Exception {
   const YtdlpUnavailable(this.message);
@@ -55,6 +82,7 @@ class YtdlpService {
   YtdlpService();
 
   static const MethodChannel _channel = MethodChannel('safi/ytdlp');
+  static const MethodChannel _adminChannel = MethodChannel('safi/admin');
   static const EventChannel _progressChannel = EventChannel('safi/ytdlp/progress');
 
   bool _demo = false;
@@ -256,6 +284,51 @@ class YtdlpService {
   Future<bool> shareFile(String path, {required bool isAudio}) async {
     try {
       return await _channel.invokeMethod<bool>('shareFile', {'path': path, 'isAudio': isAudio}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// تشخيص كامل للجهاز (إصدار المحرك، ffmpeg، المساحة، آخر محاولة).
+  Future<Diagnostics?> diagnostics() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>('diagnostics');
+      if (raw == null) return null;
+      String text(String key) {
+        final value = raw[key];
+        return value is String ? value : '';
+      }
+
+      return Diagnostics(
+        ytdlp: (raw['ytdlp'] as String?)?.trim(),
+        ffmpegBinary: raw['ffmpegBinary'] == true,
+        ffmpegDir: raw['ffmpegDir'] == true,
+        ffmpegBinList: text('ffmpegBinList'),
+        freeBytes: (raw['freeBytes'] as num?)?.toInt() ?? -1,
+        stagingPath: text('stagingPath'),
+        lastStage: text('lastStage'),
+        lastSelector: text('lastSelector'),
+        lastError: text('lastError'),
+        report: text('report'),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// بيصدّر التقرير لملف في Downloads ويرجّع مساره.
+  Future<String?> exportDiagnostics() async {
+    try {
+      return await _channel.invokeMethod<String>('exportDiagnostics');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// تأكيد صاحب الجهاز بقفل الشاشة قبل ما صفحة الأدمن تفتح.
+  Future<bool> confirmAdmin() async {
+    try {
+      return await _adminChannel.invokeMethod<bool>('confirm') ?? false;
     } catch (_) {
       return false;
     }

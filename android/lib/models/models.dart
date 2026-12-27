@@ -118,6 +118,12 @@ class DownloadItem {
   /// التنزيل خلص والمحرك بيدمج الصورة والصوت دلوقتي (مش بيتحفظ في السجل).
   bool merging = false;
 
+  /// المحرك قديم وبيتحدّث دلوقتي قبل محاولة تانية.
+  bool updatingEngine = false;
+
+  /// نزل ملف واحد جاهز بدل الدمج، يعني جودة أقل من اللي اتطلبت.
+  bool lowerQuality = false;
+
   /// اسم مجلد التنزيل المؤقت بتاع العنصر.
   ///
   /// بيتحفظ عشان التكميل بعد الإيقاف المؤقت (أو بعد إعادة تشغيل التطبيق)
@@ -436,4 +442,46 @@ class RecentChannel {
 
   @override
   int get hashCode => url.hashCode;
+}
+
+/// محاولة تنزيل فاشلة، محفوظة لصفحة الأدمن.
+///
+/// المستخدم العادي بيشوف جملة ودّية واحدة على الكارت؛ التفاصيل الخام
+/// (المرحلة، الـselector، رسالة المحرك) بتتحفظ هنا وتتعرض في صفحة الأدمن بس.
+class DiagRecord {
+  const DiagRecord({
+    required this.at,
+    required this.title,
+    required this.stage,
+    required this.selector,
+    required this.message,
+  });
+
+  final DateTime at;
+  final String title;
+  final String stage;
+  final String selector;
+  final String message;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'at': at.toIso8601String(),
+        'title': title,
+        'stage': stage,
+        'selector': selector,
+        'message': message,
+      };
+
+  static DiagRecord? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final at = DateTime.tryParse(raw['at'] as String? ?? '');
+    if (at == null) return null;
+    String text(Object? value) => value is String ? value : '';
+    return DiagRecord(
+      at: at,
+      title: text(raw['title']),
+      stage: text(raw['stage']),
+      selector: text(raw['selector']),
+      message: text(raw['message']),
+    );
+  }
 }

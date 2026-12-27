@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'models/models.dart';
+import 'screens/admin_screen.dart';
 import 'screens/downloads_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
@@ -217,6 +218,32 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       setState(() => _folder = folder);
       _persistSettings();
     }
+    // المحرك اللي جوه التطبيق بيكبر في العمر لوحده: يوتيوب بيسدّد طلباته
+    // بعد شهور. بنحدّثه في الخلفية لو عدّى 30 يوم على آخر تحديث.
+    _autoRefreshEngine();
+  }
+
+  /// تحديث صامت لمحرك التنزيل، مرة كل 30 يوم على الأقل.
+  Future<void> _autoRefreshEngine() async {
+    final last = _engineUpdatedAt;
+    final stale = last == null || DateTime.now().difference(last).inDays >= 30;
+    if (!stale || _updatingEngine) return;
+    setState(() => _updatingEngine = true);
+    final result = await _service.updateEngine();
+    if (!mounted) return;
+    if (!result.ok) {
+      setState(() => _updatingEngine = false);
+      return;
+    }
+    final version = result.version ?? await _service.engineVersion();
+    final now = DateTime.now();
+    if (!mounted) return;
+    setState(() {
+      _updatingEngine = false;
+      _engineVersion = version;
+      _engineUpdatedAt = now;
+    });
+    await _storage.saveEngineUpdate(at: now, version: version);
   }
 
   @override
@@ -391,6 +418,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (status == 'done') {
         item.phase = DownloadPhase.done;
         item.merging = false;
+        item.updatingEngine = false;
+        item.lowerQuality = event['lowerQuality'] == true;
         item.percent = 100;
         final files = event['files'];
         if (files is List && files.isNotEmpty && files.first is String) {
@@ -409,9 +438,24 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         }
       } else if (status == 'error') {
         item.phase = DownloadPhase.failed;
+        item.updatingEngine = false;
+        item.merging = false;
         item.message = event['message'] as String?;
+        // التفاصيل الخام بتتحفظ لصفحة الأدمن، مش بتتعرض على الكارت.
+        _storage.addDiag(
+          DiagRecord(
+            at: DateTime.now(),
+            title: item.title,
+            stage: (event['stage'] as String?) ?? '',
+            selector: (event['selector'] as String?) ?? '',
+            message: (event['message'] as String?) ?? '',
+          ),
+        );
       } else if (status == 'merging') {
         item.merging = true;
+      } else if (status == 'updatingEngine') {
+        item.updatingEngine = true;
+        item.merging = false;
       } else if (status == 'cancelled') {
         item.phase = DownloadPhase.cancelled;
         item.speedBytesPerSecond = null;
@@ -689,6 +733,17 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // الترجمة بقت إعداد محفوظ، فمفيش أي فحص قبل التنزيل: الطلب بيتبني من
     // الإعدادات في شيت الجودة، والتنزيل بيبدأ على طول.
     final effectiveExtras = extras;
+    // نفس الرابط بنفس الجودة وفاشل؟ بنعيد المحاولة على نفس السطر بدل ما
+    // نضيف سطر تاني، عشان القائمة ماتمتليش بنسخ متكررة.
+    for (final existing in _downloads) {
+      if (existing.phase == DownloadPhase.failed &&
+          existing.url == _lastUrl &&
+          existing.formatId == option.formatId) {
+        await _retry(existing);
+        return;
+      }
+    }
+
     final item = DownloadItem(
       id: 'pending-${DateTime.now().microsecondsSinceEpoch}',
       title: media.title,
@@ -989,6 +1044,20 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     _pumpQueue();
   }
 
+  /// صفحة الأدمن: سبع دوسات على سطر الإصدار، وبعدها تأكيد بقفل الشاشة.
+  Future<void> _openAdmin() async {
+    final ok = await _service.confirmAdmin();
+    if (!mounted) return;
+    if (!ok) {
+      _snack('صفحة الأدمن بتفتح بعد تأكيد قفل الشاشة. اتأكد إن فيه قفل على الجهاز.');
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const AdminScreen()),
+    );
+  }
+
   /// تحديث محرك yt-dlp من داخل التطبيق.
   ///
   /// المكتبة مابتدّيش نسبة تقدّم، فبنعرض انتظار غير محدد وبعدها الإصدار
@@ -1249,6 +1318,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 updateProgress: _updateProgress,
                 installerPending: _installerPending,
                 onInstallUpdate: _installUpdate,
+                onOpenAdmin: _openAdmin,
                 engineVersion: _engineVersion,
                 engineUpdatedAt: _engineUpdatedAt,
                 updatingEngine: _updatingEngine,

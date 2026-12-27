@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../build_flags.dart';
 import '../format_utils.dart';
 import '../models/models.dart';
 import '../services/error_mapper.dart';
@@ -111,7 +110,9 @@ class DownloadRow extends StatelessWidget {
             else
               _bar(accent, active || item.isPaused ? item.percent / 100 : 1),
           ],
-          if (failed && SafiBuild.developerTools) ...[
+          // سبب الفشل بيظهر دايمًا، مش في وضع المطوّر بس: المستخدم لازم
+          // يعرف ليه وقف بدل ما يشوف «فشل» وبس.
+          if (failed) ...[
             const SizedBox(height: 10),
             _errorBox(context),
           ],
@@ -159,7 +160,7 @@ class DownloadRow extends StatelessWidget {
             Expanded(
               child: Text(
                 _subtitle(),
-                maxLines: 1,
+                maxLines: _subtitleLines,
                 overflow: TextOverflow.ellipsis,
                 style: SafiText.meta.copyWith(color: failed ? const Color(0xFFE8A0A0) : SafiColors.muted),
               ),
@@ -195,133 +196,33 @@ class DownloadRow extends StatelessWidget {
     );
   }
 
-  /// سبب التوقف: جملة عربية قصيرة وخطوة عملية، والنص الإنجليزي مخبّى تحت
-  /// «تفاصيل». وفي زرار ينسخ تقرير الخطأ (الإصدار والجهاز والخطأ بس).
+  /// سبب التوقف للمستخدم العادي: جملة ودّية واحدة بس.
+  ///
+  /// «مفيش نت»، «مفيش مساحة»، أو «مش قادر أنزّل دلوقتي، جرّب تاني». مفيش كود
+  /// خطأ ولا كلمة تقنية ولا إنجليزي على الكارت. التفاصيل الخام (المرحلة،
+  /// الـselector، رسالة المحرك، إصدار المحرك، ffmpeg، المساحة) بقت في صفحة
+  /// الأدمن، وبتتفتح بقفل الشاشة.
   Widget _errorBox(BuildContext context) {
-    final info = ErrorMapper.describe(item.message);
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 9, 10, 6),
+      padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
       decoration: BoxDecoration(
         color: const Color(0x1FF87171),
         borderRadius: BorderRadius.circular(SafiRadius.small),
         border: Border.all(color: const Color(0x40F87171)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.error_outline, size: 17, color: SafiColors.red),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      info.title,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFFFCA5A5),
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      info.message,
-                      style: const TextStyle(fontSize: 11, height: 1.55, color: Color(0xFFFCA5A5)),
-                    ),
-                    if (info.action != null) ...[
-                      const SizedBox(height: 5),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.lightbulb_outline, size: 13, color: SafiColors.gold),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: Text(
-                              info.action!,
-                              style: const TextStyle(fontSize: 10.5, height: 1.5, color: SafiColors.gold),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
+          const Icon(Icons.info_outline_rounded, size: 16, color: SafiColors.red),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              ErrorMapper.friendlyTitle(item.message),
+              style: const TextStyle(fontSize: 11.5, height: 1.5, color: Color(0xFFFCA5A5)),
+            ),
           ),
-          if (SafiBuild.developerTools && info.raw.isNotEmpty)
-            // ExpansionTile بيبني ListTile، والـListTile لازم يكون جوّه Material
-            // وإلا إشعار الرش (ink) بيتحسب مش ظاهر وFlutter بيشتكي في وضع
-            // التطوير.
-            Material(
-              color: Colors.transparent,
-              child: Theme(
-                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-                child: ExpansionTile(
-                  tilePadding: const EdgeInsets.only(left: 4, right: 22),
-                  childrenPadding: const EdgeInsets.only(bottom: 6, right: 4, left: 4),
-                  iconColor: const Color(0xFFFCA5A5),
-                  collapsedIconColor: const Color(0xFFFCA5A5),
-                  dense: true,
-                  title: const Text(
-                    'تفاصيل',
-                    style: TextStyle(fontSize: 10.5, color: Color(0xFFFCA5A5)),
-                  ),
-                  children: [
-                    Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Text(
-                        info.raw,
-                        textAlign: TextAlign.left,
-                        style: const TextStyle(fontSize: 10, height: 1.5, color: Color(0xFFE8A0A0)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          if (SafiBuild.developerTools)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: InkWell(
-                onTap: () => _copyReport(context, info),
-                borderRadius: BorderRadius.circular(8),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: const [
-                      Icon(Icons.copy_all, size: 14, color: Color(0xFFFCA5A5)),
-                      SizedBox(width: 5),
-                      Text(
-                        'نسخ تقرير الخطأ',
-                        style: TextStyle(fontSize: 10.5, color: Color(0xFFFCA5A5)),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
-  }
-
-  Future<void> _copyReport(BuildContext context, ErrorInfo info) async {
-    await ErrorReport.copy(info);
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('اتنسخ تقرير الخطأ. الصقه في أي مكان.', style: TextStyle(fontSize: 12.5)),
-          backgroundColor: Color(0xFF1B1C1F),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
   }
 
   Widget _actions({required bool failed, required bool active}) {
@@ -458,6 +359,19 @@ class DownloadRow extends StatelessWidget {
     return null;
   }
 
+  /// سطر الحالة بياخد سطرين لما يكون ملاحظة (جودة أقل، تحديث المحرك، مفيش
+  /// ترجمة)، عشان الجملة ماتتقصّش وهي أهم حاجة المستخدم محتاج يقراها.
+  int get _subtitleLines {
+    if (item.phase == DownloadPhase.done &&
+        (item.lowerQuality || item.subtitleState == 'none')) {
+      return 2;
+    }
+    if (item.phase == DownloadPhase.running && (item.updatingEngine || item.merging)) {
+      return 2;
+    }
+    return 1;
+  }
+
   String _subtitle() {
     switch (item.phase) {
       case DownloadPhase.queued:
@@ -465,6 +379,7 @@ class DownloadRow extends StatelessWidget {
       case DownloadPhase.paused:
         return 'متوقف عند ${item.percent.toStringAsFixed(0)}%، والتكميل بيكمّل من نفس النقطة.';
       case DownloadPhase.running:
+        if (item.updatingEngine) return 'المحرك قديم — بحدّثه وأحاول تاني…';
         if (item.merging) return 'بيدمج الصورة والصوت…';
         final parts = <String>[
           formatSpeed(item.speedBytesPerSecond),
@@ -477,10 +392,12 @@ class DownloadRow extends StatelessWidget {
           final lang = _subtitleLang();
           if (lang != null) return 'مفيش ترجمة $lang للفيديو ده';
         }
+        if (item.lowerQuality) return 'نزل بجودة أقل لأن الدمج مش متاح';
         return 'محفوظ في مجلد Safi${_subtitleNote()}';
       case DownloadPhase.failed:
-        // سبب الفشل مايتعرضش للمستخدم العادي.
-        return SafiBuild.developerTools ? 'التنزيل وقف، والملف ما اتحفظش.' : '';
+        // الجملة الودّية في الصندوق تحت هي كل اللي المستخدم بيشوفه؛
+        // مفيش سطر تاني يقول نفس الحاجة بشكل تقني.
+        return '';
       case DownloadPhase.cancelled:
         return 'اتلغى، والملف ما اتحفظش.';
     }

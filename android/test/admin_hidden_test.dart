@@ -55,15 +55,48 @@ void main() {
     expect(SafiBuild.developerTools, isFalse);
   });
 
-  testWidgets('التنزيل الفاشل مابيوريش أي سبب للمستخدم العادي', (tester) async {
+  testWidgets('التنزيل الفاشل بيوري جملة ودّية واحدة بس', (tester) async {
     await tester.pumpWidget(_host(DownloadRow(item: _failed())));
 
-    // ولا نص تقني، ولا سبب عربي، ولا خطوة، ولا نصيحة.
+    // المستخدم العادي بيشوف جملة واحدة، من غير أي تفاصيل تقنية.
+    expect(find.text('مش قادر أنزّل دلوقتي، جرّب تاني'), findsOneWidget);
+    expect(find.text('صلاحية ناقصة في النظام'), findsNothing);
     expect(find.text('تفاصيل'), findsNothing);
     expect(find.text('نسخ تقرير الخطأ'), findsNothing);
     expect(find.textContaining('ACCESS_NETWORK_STATE'), findsNothing);
-    expect(find.text('صلاحية ناقصة في النظام'), findsNothing);
-    expect(find.textContaining('التنزيل وقف'), findsNothing);
+    expect(find.textContaining('ConnectivityService'), findsNothing);
+  });
+
+  testWidgets('مفيش نت ومفيش مساحة بيظهروا بنفس الجملة الودّية', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        Column(
+          children: [
+            DownloadRow(
+              item: DownloadItem(
+                id: 'n',
+                title: 'فيديو',
+                label: '1080p',
+                phase: DownloadPhase.failed,
+                message: 'ERROR: <urlopen error [Errno -2] Name or service not known>',
+              ),
+            ),
+            DownloadRow(
+              item: DownloadItem(
+                id: 's',
+                title: 'فيديو',
+                label: '1080p',
+                phase: DownloadPhase.failed,
+                message: 'OSError: [Errno 28] No space left on device',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    expect(find.text('مفيش نت'), findsOneWidget);
+    expect(find.text('مفيش مساحة'), findsOneWidget);
   });
 
   testWidgets('التنزيل الفاشل فيه زرارين بس: إعادة المحاولة وحذف', (tester) async {
@@ -75,13 +108,28 @@ void main() {
     expect(find.byType(FilledButton), findsNothing);
   });
 
-  testWidgets('أدوات المطوّر لما تتفتح بترجّع السبب والتفاصيل وزرار النسخ', (tester) async {
+  testWidgets('حتى مع أدوات المطوّر الكارت مابيوريش تفاصيل تقنية', (tester) async {
+    // التفاصيل انتقلت لصفحة الأدمن، فالكارت بيفضل ودّي في كل الأحوال.
     SafiBuild.developerTools = true;
     await tester.pumpWidget(_host(DownloadRow(item: _failed())));
 
-    expect(find.text('تفاصيل'), findsOneWidget);
-    expect(find.text('نسخ تقرير الخطأ'), findsOneWidget);
-    expect(find.text('صلاحية ناقصة في النظام'), findsOneWidget);
+    expect(find.text('مش قادر أنزّل دلوقتي، جرّب تاني'), findsOneWidget);
+    expect(find.text('تفاصيل'), findsNothing);
+    expect(find.text('نسخ تقرير الخطأ'), findsNothing);
+    expect(find.textContaining('ConnectivityService'), findsNothing);
+  });
+
+  testWidgets('مفيش أي مدخل لصفحة الأدمن في الإعدادات', (tester) async {
+    tester.view.devicePixelRatio = 2.0;
+    tester.view.physicalSize = const Size(390 * 2, 1400 * 2);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(_host(_settings()));
+    await tester.pump();
+
+    // الباب سبع دوسات على سطر الإصدار، مش زرار ظاهر.
+    expect(find.textContaining('أدمن'), findsNothing);
+    expect(find.text('الأدمن'), findsNothing);
   });
 
   testWidgets('الإعدادات بتوري الخصوصية للمستخدم العادي، وإصدار المحرك لأ', (tester) async {

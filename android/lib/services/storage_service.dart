@@ -16,12 +16,37 @@ class StorageService {
   static const String onboardingKey = 'onboarding.done.v1';
   static const String welcomeKey = 'welcome.done.v1';
   static const String recentChannelsKey = 'youtube.recent.v1';
+  static const String diagKey = 'diag.attempts.v1';
 
   /// أقصى عدد عناصر في السجل. الأقدم بيتمسح أول.
   static const int maxHistory = 200;
 
   /// عدد القنوات المحفوظة في «اتفتحت قريبًا».
   static const int maxRecentChannels = 6;
+
+  /// عدد محاولات التنزيل الفاشلة المحفوظة لصفحة الأدمن.
+  static const int maxDiag = 5;
+
+  /// بيضيف محاولة فاشلة لأول القائمة، ويحتفظ بآخر [maxDiag] بس.
+  Future<void> addDiag(DiagRecord record) async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = await loadDiag();
+    final updated = [record, ...list].take(maxDiag).map((item) => item.toJson()).toList();
+    await prefs.setString(diagKey, jsonEncode(updated));
+  }
+
+  Future<List<DiagRecord>> loadDiag() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(diagKey);
+    if (raw == null || raw.isEmpty) return <DiagRecord>[];
+    try {
+      final value = jsonDecode(raw);
+      if (value is! List) return <DiagRecord>[];
+      return value.map(DiagRecord.fromJson).whereType<DiagRecord>().toList();
+    } catch (_) {
+      return <DiagRecord>[];
+    }
+  }
 
   Future<List<DownloadItem>> loadHistory() async {
     final prefs = await SharedPreferences.getInstance();

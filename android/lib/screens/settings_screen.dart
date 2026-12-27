@@ -29,6 +29,7 @@ class SettingsScreen extends StatelessWidget {
     required this.engineUpdatedAt,
     required this.updatingEngine,
     required this.onUpdateEngine,
+    this.onOpenAdmin,
     required this.appVersion,
     this.updateFocusToken = 0,
     required this.updateStatus,
@@ -57,6 +58,9 @@ class SettingsScreen extends StatelessWidget {
   final DateTime? engineUpdatedAt;
   final bool updatingEngine;
   final Future<void> Function() onUpdateEngine;
+
+  /// بتتنادى بعد سبع دوسات على سطر الإصدار، وبعدها التأكيد بقفل الشاشة.
+  final VoidCallback? onOpenAdmin;
   final String appVersion;
 
   /// بيتغيّر كل مرة المستخدم يدوس على كارت التحديث في الرئيسية: بننزل لصف
@@ -355,6 +359,7 @@ class SettingsScreen extends StatelessWidget {
                 progress: updateProgress,
                 installerPending: installerPending,
                 onInstall: onInstallUpdate,
+                onVersionTap: onOpenAdmin,
               ),
             ),
             // نقطة التواصل: صف واحد هادي، وبيفتح شيت فيه واتساب وتيليجرام.
@@ -522,6 +527,7 @@ class _UpdateRow extends StatelessWidget {
     required this.progress,
     this.installerPending = false,
     required this.onInstall,
+    this.onVersionTap,
   });
 
   final String appVersion;
@@ -532,6 +538,9 @@ class _UpdateRow extends StatelessWidget {
   final double? progress;
   final bool installerPending;
   final Future<void> Function() onInstall;
+
+  /// سبع دوسات على سطر الإصدار بتفتح باب صفحة الأدمن (بعد تأكيد قفل الشاشة).
+  final VoidCallback? onVersionTap;
 
   @override
   Widget build(BuildContext context) {
@@ -559,9 +568,12 @@ class _UpdateRow extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 2),
-          Text(
-            appVersion.isEmpty ? 'الإصدار: غير معروف' : 'الإصدار الحالي: \u2066$appVersion\u2069',
-            style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
+          _SecretTap(
+            onUnlock: onVersionTap,
+            child: Text(
+              appVersion.isEmpty ? 'الإصدار: غير معروف' : 'الإصدار الحالي: \u2066$appVersion\u2069',
+              style: const TextStyle(fontSize: 10.5, color: SafiColors.muted),
+            ),
           ),
           if (status == UpdateCheckStatus.upToDate) ...[
             const SizedBox(height: 6),
@@ -897,6 +909,48 @@ class _SwitchRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+
+/// سبع دوسات على سطر الإصدار = باب صفحة الأدمن.
+///
+/// مفيش زرار ولا كلمة «أدمن» في الواجهة، فالمستخدم العادي مش هيوصلها
+/// بالغلط. والباب نفسه مش هنا: اللي بيفتحها تأكيد قفل الشاشة في أندرويد.
+class _SecretTap extends StatefulWidget {
+  const _SecretTap({required this.child, this.onUnlock});
+
+  final Widget child;
+  final VoidCallback? onUnlock;
+
+  @override
+  State<_SecretTap> createState() => _SecretTapState();
+}
+
+class _SecretTapState extends State<_SecretTap> {
+  static const int _required = 7;
+  int _taps = 0;
+  DateTime _last = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _tap() {
+    final now = DateTime.now();
+    // دوسة بعد وقفة طويلة بتبدأ العد من الأول.
+    if (now.difference(_last) > const Duration(seconds: 3)) _taps = 0;
+    _last = now;
+    _taps++;
+    if (_taps >= _required) {
+      _taps = 0;
+      widget.onUnlock?.call();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _tap,
+      child: widget.child,
     );
   }
 }

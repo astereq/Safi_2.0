@@ -1,5 +1,8 @@
 package com.safi.safi_app
 
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -8,6 +11,11 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
 
     private var shareChannel: MethodChannel? = null
+
+    /// قناة صفحة الأدمن: التأكيد بيتعمل بقفل الشاشة نفسه، مش بكود جوه التطبيق.
+    private var adminChannel: MethodChannel? = null
+    private var pendingAdminResult: MethodChannel.Result? = null
+    private val adminRequestCode = 4411
 
     /// مسار جاي مع فتح التطبيق (إشعار التحديث مثلًا) قبل ما Flutter يبقى جاهز.
     private var routeChannel: MethodChannel? = null
@@ -36,6 +44,18 @@ class MainActivity : FlutterActivity() {
                     result.success(MediaDeleter.delete(this, path))
                 }
                 else -> result.notImplemented()
+            }
+        }
+
+        adminChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "safi/admin",
+        ).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "confirm" -> confirmAdmin(result)
+                    else -> result.notImplemented()
+                }
             }
         }
 
@@ -125,5 +145,47 @@ class MainActivity : FlutterActivity() {
         val type = intent.type ?: return null
         if (!type.startsWith("text/")) return null
         return intent.getStringExtra(Intent.EXTRA_TEXT)
+    }
+
+    /// بيطلب قفل الشاشة (PIN/بصمة/نمط) قبل ما صفحة الأدمن تفتح.
+    ///
+    /// الحماية هنا مش كود جوه التطبيق: أي حد بيفتح التطبيق على الجهاز ده
+    /// لازم يعدّي قفل الشاشة الأول، وده اللي بيخلي الصفحة لصاحب الجهاز بس.
+    private fun confirmAdmin(result: MethodChannel.Result) {
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (keyguard == null || !keyguard.isDeviceSecure) {
+            // مفيش قفل شاشة على الجهاز: مفيش حاجة نتأكد منها، والصفحة مابتفتحش.
+            result.success(false)
+            return
+        }
+        if (pendingAdminResult != null) {
+            result.success(false)
+            return
+        }
+        val intent = keyguard.createConfirmDeviceCredentialIntent(
+            "\u0635\u0641\u062d\u0629 \u0627\u0644\u0623\u062f\u0645\u0646",
+            "\u0623\u0643\u062f \u0625\u0646\u0643 \u0635\u0627\u062d\u0628 \u0627\u0644\u062c\u0647\u0627\u0632",
+        )
+        if (intent == null) {
+            result.success(false)
+            return
+        }
+        pendingAdminResult = result
+        try {
+            startActivityForResult(intent, adminRequestCode)
+        } catch (t: Throwable) {
+            pendingAdminResult = null
+            result.success(false)
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == adminRequestCode) {
+            val result = pendingAdminResult
+            pendingAdminResult = null
+            result?.success(resultCode == Activity.RESULT_OK)
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 }

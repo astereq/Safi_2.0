@@ -72,6 +72,15 @@ class YtdlpPlugin(
     /// نتيجة آخر فحص (probe) للنص اللي في التقرير التشخيصي.
     @Volatile
     private var lastProbeReport: String = ""
+
+    /// آخر محاولة تنزيل: المرحلة اللي وقفت عندها، الـselector اللي اتستخدم،
+    /// والخطأ الخام. صفحة الأدمن هي اللي بتقرا التلاتة دول.
+    @Volatile
+    private var lastStage: String = ""
+    @Volatile
+    private var lastSelector: String = ""
+    @Volatile
+    private var lastErrorText: String = ""
     private var initialized = false
 
     /// العمليات الشغّالة دلوقتي. الخدمة الأمامية بتفضل عايشة طول ما فيها واحدة،
@@ -139,6 +148,8 @@ class YtdlpPlugin(
             "defaultFolder" -> defaultFolderSafe(result)
             "saveFolders" -> saveFoldersSafe(result)
             "storage" -> storage(result)
+            "diagnostics" -> diagnostics(result)
+            "exportDiagnostics" -> exportDiagnostics(result)
             "openFolder" -> openFolder(call.argument<Boolean>("isAudio") ?: false, result)
             else -> result.notImplemented()
         }
@@ -174,9 +185,12 @@ class YtdlpPlugin(
     /// هل ffmpeg متفكّك وجاهز فعلًا؟ الدمج بيعتمد عليه، والفحص هنا قبل ما
     /// نبدأ تنزيل كبير بدل ما نكتشف المشكلة بعد جيجابايت.
     private fun ffmpegReady(): Boolean {
-        val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
-        val bin = File(File(packages, "ffmpeg"), "usr/bin")
+        // المكتبة بتفكّ ffmpeg في noBackupFilesDir/youtubedl-android/packages/ffmpeg،
+        // وبنشوف الملف التنفيذي نفسه. الفحص ده بيحصل بعد التهيئة بس، ومش
+        // بيمنع أي تنزيل: لو مش جاهز بننزّل ملف واحد جاهز.
         return try {
+            val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
+            val bin = File(File(packages, "ffmpeg"), "usr/bin")
             bin.list()?.any { it.startsWith("ffmpeg") } == true
         } catch (t: Throwable) {
             false
@@ -193,6 +207,24 @@ class YtdlpPlugin(
     /// لو الفك فشل (مساحة ناقصة مثلًا) بنحاول تاني، ولو فشل برضه بنكمّل من غير
     /// ffmpeg بدل ما نوقف المحرك كله.
     private fun prepareFfmpeg() {
+        // على بعض الأجهزة الفك بيوقف في النص: usr/lib بيتفك كله وusr/bin
+        // مايتفكّش، والمكتبة بعد كده بتفتكر إنها فكّت خلاص (المجلد موجود) فمش
+        // بتحاول تاني. لو الملف التنفيذي مش موجود، بنمسح المجلد ونفكّه من جديد.
+        val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
+        val ffmpegDir = File(packages, "ffmpeg")
+        val binDir = File(ffmpegDir, "usr/bin")
+        val hasBinary = try {
+            binDir.list()?.any { it.startsWith("ffmpeg") } == true
+        } catch (t: Throwable) {
+            false
+        }
+        if (ffmpegDir.exists() && !hasBinary) {
+            try {
+                ffmpegDir.deleteRecursively()
+            } catch (t: Throwable) {
+                // مش قادرين نمسح: هنحاول نفكّ فوق الموجود.
+            }
+        }
         try {
             FFmpeg.getInstance().init(context)
         } catch (t: Throwable) {
@@ -201,6 +233,42 @@ class YtdlpPlugin(
             } catch (again: Throwable) {
                 // مفيش ffmpeg: هنشتغل من غيره، والتنزيل بملف واحد بيفضل شغّال.
             }
+        }
+    }
+
+    /// الفشل ده معناه إن يوتيوب رفض الطلب، وغالبًا المحرك قديم؟
+    private fun looksLikeStaleEngine(message: String?): Boolean {
+        val text = message?.lowercase() ?: return false
+        return listOf(
+            "http error 403",
+            "403: forbidden",
+            "sabr",
+            "unable to download video data",
+            "signature",
+            "older than 90 days",
+            "some web client",
+            "nsig",
+            "player response",
+        ).any { text.contains(it) }
+    }
+
+    /// بيحدّث yt-dlp مرة واحدة. بيرجّع true لو الإصدار اتغيّر فعلًا.
+    private fun refreshEngine(): Boolean {
+        return try {
+            val before = try {
+                YoutubeDL.getInstance().version(context)
+            } catch (t: Throwable) {
+                null
+            }
+            YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+            val after = try {
+                YoutubeDL.getInstance().version(context)
+            } catch (t: Throwable) {
+                null
+            }
+            before == null || after == null || before != after
+        } catch (t: Throwable) {
+            false
         }
     }
 
@@ -932,24 +1000,6 @@ class YtdlpPlugin(
         val mode = call.argument<String>("mode") ?: "video"
         // مساحة كفاية قبل ما نبدأ. الفيديو بيتنزّل صورة وصوت وبعدين بيتدمجوا،
         // فالمحتاج ضعف الحجم تقريبًا؛ الصوت محتاج هامش أقل.
-        // الدمج محتاج ffmpeg. لو مش متفكّك، بنحاول نفكّه مرة واحدة، ولو
-        // فشل بنوقف هنا برسالة واضحة بدل ما ننزّل جيجابايت وبعدها نفشل.
-        val formatHasAudio = call.argument<Boolean>("hasAudio") == true
-        val chosenId = call.argument<String>("formatId")
-        val willMerge = mode != "audio" && !(formatHasAudio && !chosenId.isNullOrBlank())
-        if (willMerge && !ffmpegReady()) {
-            prepareFfmpeg()
-            if (!ffmpegReady()) {
-                result.error(
-                    "NO_FFMPEG",
-                    "محرك الدمج مش جاهز على الجهاز، والتنزيل ده محتاج دمج صورة وصوت. " +
-                        "جرّب تفضّي شوية مساحة (المحرك محتاج حوالي ٤٠ م.ب) وافتح التطبيق تاني، " +
-                        "أو اختار جودة أقل زي 240p أو 360p.",
-                    null,
-                )
-                return
-            }
-        }
         val diskProblem =
             diskProblem((call.argument<Number>("expectedBytes"))?.toLong(), mode != "audio")
         if (diskProblem != null) {
@@ -1046,9 +1096,11 @@ class YtdlpPlugin(
                     if (resume) request.addOption("--continue")
                     if (mode == "audio" && forceSingle) {
                         // محاولة تانية بعد فشل التحويل: بننزّل الصوت زي ما هو
-                        // من غير أي ffmpeg، عشان ملف صوت ينزل في كل الأحوال.
+                        // من غير أي ffmpeg، عشان ملف صوت ينزل في كل أحوال.
                         request.addOption("-f", "ba[ext=m4a]/ba")
+                        lastSelector = "ba[ext=m4a]/ba"
                     } else if (mode == "audio") {
+                        lastSelector = "bestaudio (-x " + audioFormat + ")"
                         request.addOption("-x")
                         request.addOption("--audio-format", audioFormat)
                         request.addOption("--audio-quality", if (audioFormat == "mp3") "${audioQuality}K" else "0")
@@ -1060,6 +1112,7 @@ class YtdlpPlugin(
                         // محاولة تانية بعد فشل الدمج: ملف واحد فيه الصورة
                         // والصوت مع بعض، من غير أي خطوة دمج.
                         request.addOption("-f", "b[ext=mp4]/b")
+                        lastSelector = "b[ext=mp4]/b"
                     } else {
                         // ١) H.264 مع M4A لو متاحين: دول بيدخلوا mp4 على طول.
                         // ٢) أي ستريم تاني بنفس الجودة، والحاوية بتتحدد حسب
@@ -1075,6 +1128,7 @@ class YtdlpPlugin(
                             else -> "bv*[vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b"
                         }
                         request.addOption("-f", selector)
+                        lastSelector = selector
                         request.addOption("--merge-output-format", "mp4/mkv")
                     }
 
@@ -1115,6 +1169,7 @@ class YtdlpPlugin(
                                 line.contains("[ffmpeg]"))
                         ) {
                             mergeNotified = true
+                            lastStage = "merge"
                             emit(mapOf("jobId" to jobId, "status" to "merging"))
                         }
                         emit(
@@ -1159,14 +1214,49 @@ class YtdlpPlugin(
                 /// ملفات الترجمة بس.
                 fun subtitleFiles(dir: File): List<File> = stagedFiles(dir).filter { isSubtitleFile(it) }
 
+                // الدمج محتاج ffmpeg. لو مش جاهز، بنحاول نفكّه مرة واحدة،
+                // ولو لسه مش جاهز **بننزّل ملف واحد جاهز** بدل ما نفشّل
+                // التنزيل: التنزيل هو الغرض من التطبيق، وجودة أقل أهون من فشل.
+                val formatHasAudioArg = call.argument<Boolean>("hasAudio") == true
+                val chosenFormatId = call.argument<String>("formatId")
+                val mergeNeeded = mode != "audio" &&
+                    !(formatHasAudioArg && !chosenFormatId.isNullOrBlank())
+                var singleOnly = false
+                if (mergeNeeded && !ffmpegReady()) {
+                    prepareFfmpeg()
+                    if (!ffmpegReady()) {
+                        singleOnly = true
+                        note("ffmpeg not ready: falling back to a single progressive file")
+                        emit(mapOf("jobId" to jobId, "status" to "downloading", "fallback" to true))
+                    }
+                }
+
                 // المحاولة الأولى: اللي المستخدم اختاره بالظبط.
+                lastStage = "download"
+                lastErrorText = ""
                 var firstError: Throwable? = null
                 try {
-                    runRequest(makeRequest(false, staging), "attempt 1 (as chosen)")
+                    runRequest(makeRequest(singleOnly, staging), "attempt 1 (as chosen)")
                 } catch (t: Throwable) {
                     // المستخدم وقف: ده مش فشل، ومفيش داعي لأي محاولة تانية.
                     if (stoppedJobs[jobId] != null) throw t
                     firstError = t
+                }
+
+                // يوتيوب رفض الطلب؟ ده غالبًا محرك قديم. بنحدّثه مرة واحدة
+                // وبنعيد المحاولة بنفس الطلب بدل ما نقول للمستخدم فشل.
+                if (firstError != null && looksLikeStaleEngine(firstError.message)) {
+                    note("stale engine suspected: updating yt-dlp and retrying once")
+                    emit(mapOf("jobId" to jobId, "status" to "updatingEngine"))
+                    if (refreshEngine()) {
+                        try {
+                            runRequest(makeRequest(singleOnly, staging), "attempt 1b (after engine update)")
+                            firstError = null
+                        } catch (t: Throwable) {
+                            if (stoppedJobs[jobId] != null) throw t
+                            firstError = t
+                        }
+                    }
                 }
 
                 // لو المشكلة في الفيديو نفسه (خاص، محجوب، مش موجود)، إعادة
@@ -1187,7 +1277,14 @@ class YtdlpPlugin(
                 val staged = mediaFiles(staging)
                 val needsFallback = firstError != null ||
                     (mode != "audio" && (staged.size != 1 || looksLikeStreamPiece(staged.first())))
-                if (needsFallback) {
+                // لو المحاولة الأولى كانت أصلًا بملف واحد ومفيش أي ملف نزل،
+                // إعادة نفس الطلب مش هتغيّر حاجة: بنرجّع الخطأ الحقيقي.
+                if (needsFallback && singleOnly && firstError != null &&
+                    stagedFiles(staging).isEmpty() && stagedFiles(single).isEmpty()
+                ) {
+                    throw firstError
+                }
+                if (needsFallback && !singleOnly) {
                     // ملفات المحاولة الأولى الناقصة بتاكل مساحة، والاحتياطي محتاجها.
                     stagedFiles(staging).forEach { file ->
                         if (file.name.endsWith(".part") || file.name.endsWith(".ytdl")) {
@@ -1204,6 +1301,7 @@ class YtdlpPlugin(
                             "fallback" to true,
                         )
                     )
+                    lastStage = "download (single file)"
                     try {
                         runRequest(makeRequest(true, single), "attempt 2 (single file)")
                     } catch (t: Throwable) {
@@ -1290,6 +1388,7 @@ class YtdlpPlugin(
                         "status" to "done",
                         "percent" to 100.0,
                         "files" to published,
+                        "lowerQuality" to singleOnly,
                         "subtitles" to publishedSubtitles,
                         "subtitleState" to subtitleState,
                     )
@@ -1326,6 +1425,7 @@ class YtdlpPlugin(
                     } catch (t: Throwable) {
                         note("simulate FAILED: " + t.javaClass.name + ": " + t.message?.take(4000))
                     }
+                    lastErrorText = error.message?.take(8000) ?: ""
                     val where = writeDiagnostic(report.toString())
                     note("report written to: " + where)
                     emit(
@@ -1334,6 +1434,8 @@ class YtdlpPlugin(
                             "status" to "error",
                             "message" to uiMessage(error),
                             "reportPath" to where,
+                            "stage" to lastStage,
+                            "selector" to lastSelector,
                         )
                     )
                 }
@@ -1401,8 +1503,50 @@ class YtdlpPlugin(
     }
 
     /// بيكتب التقرير في Downloads العام، ولو مش ممكن في مجلد التطبيق.
-    private fun writeDiagnostic(text: String): String {
-        val name = "safi-last-error.txt"
+    private fun writeDiagnostic(text: String): String = writeDiagnosticNamed("safi-last-error.txt", text)
+
+    /// تقرير لصفحة الأدمن: إصدار المحرك، حالة ffmpeg، المساحة، آخر selector
+    /// وآخر مرحلة وقفت. كلها من الجهاز نفسه، مش من الذاكرة.
+    private fun diagnostics(result: MethodChannel.Result) {
+        val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
+        val ffmpegDir = File(packages, "ffmpeg")
+        val bin = File(ffmpegDir, "usr/bin")
+        val staging = stagingRoot()
+        val free = try {
+            StatFs(staging.absolutePath).availableBytes
+        } catch (t: Throwable) {
+            -1L
+        }
+        result.success(
+            mapOf(
+                "ytdlp" to try { YoutubeDL.version(context) } catch (t: Throwable) { null },
+                "ffmpegBinary" to ffmpegReady(),
+                "ffmpegDir" to ffmpegDir.exists(),
+                "ffmpegBinList" to (bin.list()?.joinToString(",") ?: ""),
+                "freeBytes" to free,
+                "stagingPath" to staging.absolutePath,
+                "lastStage" to lastStage,
+                "lastSelector" to lastSelector,
+                "lastError" to lastErrorText,
+                "report" to environmentReport(),
+            )
+        )
+    }
+
+    /// بيصدّر التقرير كامل لملف في Downloads ويرجّع مساره.
+    private fun exportDiagnostics(result: MethodChannel.Result) {
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+            .format(java.util.Date())
+        val text = buildString {
+            append(environmentReport())
+            append("last stage: ").append(lastStage).append('\n')
+            append("last selector: ").append(lastSelector).append('\n')
+            append("last error: ").append(lastErrorText).append('\n')
+        }
+        result.success(writeDiagnosticNamed("safi-diagnostic-" + stamp + ".txt", text))
+    }
+
+    private fun writeDiagnosticNamed(name: String, text: String): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 val resolver = context.contentResolver
@@ -1482,9 +1626,7 @@ class YtdlpPlugin(
                 if (merging) (expectedBytes * 2.2).toLong() + 64L * 1024 * 1024
                 else (expectedBytes * 1.5).toLong()
             if (available < needed) {
-                "المساحة مش كفاية: الدمج محتاج مساحة قد الفيديو مرتين تقريبًا " +
-                    "(محتاج ${formatSize(needed)} وفاضي ${formatSize(available)}). " +
-                    "فضّي شوية مساحة وجرّب تاني."
+                "مفيش مساحة كفاية."
             } else {
                 null
             }

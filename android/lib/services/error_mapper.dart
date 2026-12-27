@@ -33,11 +33,73 @@ class ErrorInfo {
 class ErrorMapper {
   const ErrorMapper._();
 
+  /// نصوص الأخطاء اللي معناها «مفيش نت».
+  static const List<String> networkNeedles = [
+    'enotfound',
+    'failed to resolve',
+    'getaddrinfo',
+    'network is unreachable',
+    'connection refused',
+    'timed out',
+    'timeout',
+    'temporary failure',
+    'socketexception',
+    'connection reset',
+    'name or service not known',
+    'urlopen error',
+    'errno -2',
+    'errno -3',
+    'no address associated',
+    'ssl',
+    'handshake',
+  ];
+
+  /// نصوص الأخطاء اللي معناها «مفيش مساحة».
+  static const List<String> spaceNeedles = [
+    'no space left',
+    'enospc',
+    'disk full',
+    'not enough space',
+    'insufficient storage',
+    'المساحة مش كفاية',
+    'مفيش مساحة',
+  ];
+
+  /// الجملة اللي المستخدم العادي بيشوفها على الكارت.
+  ///
+  /// تلات جمل بس، وكلها ودّية: مفيش نت، مفيش مساحة، أو «مش قادر أنزّل
+  /// دلوقتي». مفيش أي كود خطأ ولا كلمة تقنية ولا إنجليزي. التفاصيل كلها
+  /// بتروح لصفحة الأدمن.
+  static String friendlyTitle(String? raw) {
+    final lower = (raw ?? '').toLowerCase();
+    if (networkNeedles.any(lower.contains)) return 'مفيش نت';
+    if (spaceNeedles.any(lower.contains)) return 'مفيش مساحة';
+    return 'مش قادر أنزّل دلوقتي، جرّب تاني';
+  }
+
   static ErrorInfo describe(String? raw) {
     final text = (raw ?? '').trim();
     final lower = text.toLowerCase();
     bool has(List<String> needles) => needles.any((needle) => lower.contains(needle));
 
+    // يوتيوب بيرفض طلبات المحرك القديم بـ403 أو بمسار SABR الجديد. دي أول
+    // قاعدة، عشان الرسالة العامة بتاعة 403 مالهاش لازمة هنا.
+    if (has([
+      'sabr',
+      'unable to download video data',
+      'older than 90 days',
+      'your yt-dlp is',
+      'some web client',
+      'nsig',
+      'player response',
+    ]) || (has(['403', 'forbidden']) && has(['youtube', 'yt-dlp', 'googlevideo']))) {
+      return ErrorInfo(
+        title: 'يوتيوب رفض التنزيل',
+        message: 'محرك التنزيل قديم، هحدّثه وأحاول تاني بنفسه.',
+        action: 'لو الفشل كرر، دوس «تحديث المحرك» في الإعدادات وجرّب تاني.',
+        raw: text,
+      );
+    }
     if (has(['access_network_state', 'securityexception', 'neither user', 'permission denial'])) {
       return ErrorInfo(
         title: 'صلاحية ناقصة في النظام',
@@ -134,6 +196,7 @@ class ErrorMapper {
       'not enough space',
       'insufficient storage',
       'المساحة مش كفاية',
+      'مفيش مساحة',
     ])) {
       return ErrorInfo(
         title: 'المساحة خلصت',
