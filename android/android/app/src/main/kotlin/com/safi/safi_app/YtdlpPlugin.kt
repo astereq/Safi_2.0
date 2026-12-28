@@ -72,6 +72,10 @@ class YtdlpPlugin(
     /// نتيجة آخر فحص (probe) للنص اللي في التقرير التشخيصي.
     @Volatile
     private var lastProbeReport: String = ""
+    /// آخر خطأ خام من المحرك، ومش بيتمسح بتقرير الفحص: ده اللي بيقول ليه
+    /// فشل بالظبط (bot check، مهلة، قتل، إلخ).
+    @Volatile
+    private var lastProbeError: String = ""
     // عملاء يوتيوب بالترتيب. الفاضي معناه إعدادات المكتبة الافتراضية، وبعده
     // عملاء تانية لحد ما واحد يرجع قايمة جودات كاملة بأحجامها.
     // قايمة عملاء واحدة بتتبعت للمحرك مرة واحدة، وهو بيجرّبها بالترتيب لوحده.
@@ -101,7 +105,9 @@ class YtdlpPlugin(
     // وقته بنسيبه ونبدأ اللي بعده فورًا.
     // فحصين في نفس الوقت بالكتير: الفحص بيشغّل بايثون، وأكتر من اتنين على
     // جهاز متوسط بيخلص بالجهاز وهو بينفد الذاكرة.
-    private val probePool = java.util.concurrent.Executors.newFixedThreadPool(2)
+    // ٣ مش ٢: الفحص نفسه بياخد ثريد، والمحاولة جواه بتاخد ثريد تاني،
+    // وفاضل واحد للاحتياطي. بـ٢ كان كل حاجة بتستنى في الطابور وتضرب مهلة.
+    private val probePool = java.util.concurrent.Executors.newFixedThreadPool(3)
 
     /// شغل الترجمات: ثريدين بالكتير، ونفس الفيديو مايتكررش.
     private val captionPool = java.util.concurrent.Executors.newFixedThreadPool(2)
@@ -250,13 +256,19 @@ class YtdlpPlugin(
     /// هل ffmpeg متفكّك وجاهز فعلًا؟ الدمج بيعتمد عليه، والفحص هنا قبل ما
     /// نبدأ تنزيل كبير بدل ما نكتشف المشكلة بعد جيجابايت.
     private fun ffmpegReady(): Boolean {
-        // المكتبة بتفكّ ffmpeg في noBackupFilesDir/youtubedl-android/packages/ffmpeg،
-        // وبنشوف الملف التنفيذي نفسه. الفحص ده بيحصل بعد التهيئة بس، ومش
-        // بيمنع أي تنزيل: لو مش جاهز بننزّل ملف واحد جاهز.
+        // المكتبة بتفكّ ffmpeg في noBackupFilesDir/youtubedl-android/packages/ffmpeg.
+        // أرشيف المكتبة بيفك `usr/lib` بس على أجهزة كتير، ومفيش `usr/bin`
+        // خالص، فالبحث عن الملف التنفيذي بيرجع false دايمًا، والتطبيق يفتكر
+        // إن ffmpeg مش جاهز ويحاول يفكّه من جديد مع كل تشغيل. العلامة الصح
+        // هي مكتبة فك الترميز نفسها.
         return try {
             val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
-            val bin = File(File(packages, "ffmpeg"), "usr/bin")
-            bin.list()?.any { it.startsWith("ffmpeg") } == true
+            val ffmpegDir = File(packages, "ffmpeg")
+            val libDir = File(ffmpegDir, "usr/lib")
+            val native = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+            native.isFile && native.length() > 0L ||
+                libDir.list()?.any { it.startsWith("libavcodec.so") } == true ||
+                File(ffmpegDir, "usr/bin").list()?.any { it.startsWith("ffmpeg") } == true
         } catch (t: Throwable) {
             false
         }
@@ -306,8 +318,16 @@ class YtdlpPlugin(
         }
     }
 
-    /// مسار ffmpeg اللي المكتبة فكّته.
+    /// مسار ffmpeg التنفيذي.
+    ///
+    /// أندرويد ١٠+ بيمنع تشغيل ملف تنفيذي من مجلدات التطبيق العادية، فالمكتبة
+    /// بتحط ffmpeg جوّه مجلد المكتبات الأصلية باسم libffmpeg.so — وده اللي في
+    /// تقرير الجهاز: libffmpeg.so موجود، وusr/bin مش موجود خالص. البحث القديم
+    /// في usr/bin لوحده كان بيرجّع null دايمًا، فالتطبيق كان بيفتكر إن ffmpeg
+    /// مش جاهز ويمنع الدمج.
     private fun ffmpegBinary(): File? {
+        val native = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        if (native.isFile && native.length() > 0L) return native
         val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
         val binDir = File(File(packages, "ffmpeg"), "usr/bin")
         return try {
@@ -316,6 +336,11 @@ class YtdlpPlugin(
             null
         }
     }
+
+    /// مجلد مكتبات ffmpeg المشتركة: لازم يتحط في LD_LIBRARY_PATH وإلا الملف
+    /// التنفيذي مش بيلاقي libavcodec وأخواتها.
+    private fun ffmpegLibDir(): File =
+        File(File(File(context.noBackupFilesDir, "youtubedl-android"), "packages"), "ffmpeg/usr/lib")
 
     /// بيدمج الترجمة جوّه الفيديو بنسخ مباشر (من غير إعادة ترميز).
     ///
@@ -343,7 +368,10 @@ class YtdlpPlugin(
             temp.absolutePath,
         )
         return try {
-            val process = ProcessBuilder(command).redirectErrorStream(true).start()
+            val builder = ProcessBuilder(command).redirectErrorStream(true)
+            val libDir = ffmpegLibDir()
+            if (libDir.isDirectory) builder.environment()["LD_LIBRARY_PATH"] = libDir.absolutePath
+            val process = builder.start()
             val finished = process.waitFor(25, java.util.concurrent.TimeUnit.SECONDS)
             if (!finished) {
                 process.destroyForcibly()
@@ -994,6 +1022,12 @@ class YtdlpPlugin(
     /// فحص قديم مستحيل يلمس تنزيل شغّال.
     private var activeProbeId: String? = null
 
+    /// معرّفات محاولات المحرك الشغّالة دلوقتي. كل محاولة ليها معرّفها، والفحص
+    /// الجديد بيقتل كل اللي فات — بدل ما يشيل معرّف مشترك (وده اللي كان
+    /// بيخلّي محاولة تقتل أختها).
+    private val liveAttemptIds =
+        java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     /// بيبدأ فحص جديد ويلغي اللي قبله (أحدث فحص بيكسب).
     private fun startProbe() {
         val previous = activeProbeId
@@ -1005,6 +1039,16 @@ class YtdlpPlugin(
                 // مفيش عملية بالمعرّف ده: خلص لوحده.
             }
         }
+        // الفحص الجديد بيلغي شغل المحرك القديم كله.
+        val running = synchronized(liveAttemptIds) { liveAttemptIds.toList() }
+        for (stale in running) {
+            try {
+                YoutubeDL.getInstance().destroyProcessById(stale)
+            } catch (t: Throwable) {
+                // خلص لوحده.
+            }
+        }
+        liveAttemptIds.clear()
     }
 
     private fun currentProbeId(): String =
@@ -1059,8 +1103,10 @@ class YtdlpPlugin(
                 return JSONObject(text)
             } catch (error: Throwable) {
                 lastError = error
-                lastProbeReport += "\n" + (client.ifEmpty { "default" }) + " attempt " + (attempt + 1) +
+                val raw = (client.ifEmpty { "default" }) + " attempt " + (attempt + 1) +
                     " failed: " + error.javaClass.simpleName + ": " + (error.message ?: "").take(1200)
+                lastProbeError = raw
+                lastProbeReport += "\n" + raw
                 if (attempt == 0 && attempts > 1) {
                     try {
                         Thread.sleep(1200)
@@ -1113,7 +1159,7 @@ class YtdlpPlugin(
         val partial = first?.takeIf { !richEnough(it) }
         if (first != null && partial == null) {
             probeTimings = "chain=" + elapsed + "ms"
-            lastProbeReport = "probe plan: " + probeTimings
+            lastProbeReport += "\nprobe plan: " + probeTimings
             val pair = first to clientChain
             remember(target, pair)
             return pair
@@ -1123,7 +1169,7 @@ class YtdlpPlugin(
         val second = attemptWithDeadline(target, "", probeFallbackBudgetMs)
         val retryElapsed = System.currentTimeMillis() - retryStart
         probeTimings = "chain=" + elapsed + "ms(fail) default=" + retryElapsed + "ms"
-        lastProbeReport = "probe plan: " + probeTimings
+        lastProbeReport += "\nprobe plan: " + probeTimings
         if (second != null && richEnough(second)) {
             val pair = second to ""
             remember(target, pair)
@@ -1147,11 +1193,19 @@ class YtdlpPlugin(
      */
     private fun attemptWithDeadline(target: String, client: String, budgetMs: Long): JSONObject? {
         val name = client.ifEmpty { "default" }
-        // المعرّف بنفسه للنداء وللقتل: Future.cancel بيقطع الثريد بس،
-        // والعملية بتفضل شغالة في الخلفية لحد ما تتقتل بالمعرّف ده.
-        val id = currentProbeId()
+        // معرّف خاص بالمحاولة دي وحدها. قبل كده كل المحاولات كانت بتاخد
+        // نفس معرّف الفحص، فأي مهلة لمحاولة واحدة كانت بتقتل عملية محاولة
+        // تانية شغالة — وده اللي كان بيخلّي المحرك يفشل في ٧ ثواني بالظبط.
+        val id = "probe_" + UUID.randomUUID().toString()
+        liveAttemptIds.add(id)
         val future = probePool.submit(
-            java.util.concurrent.Callable { dumpJson(target, client, attempts = 1, id = id) }
+            java.util.concurrent.Callable {
+                try {
+                    dumpJson(target, client, attempts = 1, id = id)
+                } finally {
+                    liveAttemptIds.remove(id)
+                }
+            }
         )
         return try {
             future.get(budgetMs, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -1164,7 +1218,8 @@ class YtdlpPlugin(
             } catch (t: Throwable) {
                 lastProbeReport += "\nkill after timeout failed: " + (t.message ?: "")
             }
-            lastProbeReport += "\nclient " + name + " timeout after " + budgetMs + "ms"
+            lastProbeError = "client " + name + " timeout after " + budgetMs + "ms"
+            lastProbeReport += "\n" + lastProbeError
             null
         } catch (error: java.util.concurrent.ExecutionException) {
             lastProbeReport += "\nclient " + name + " failed: " +
@@ -1408,6 +1463,38 @@ class YtdlpPlugin(
         }
     }
 
+    /// محاولة ترجمة: بتتنفّذ على ثريد الترجمات نفسه، مش على مجمع الفحص.
+    ///
+    /// قبل كده كانت بتروح probePool، والفحص شايل ثريد منه، فالمحاولة كانت
+    /// بتقف في الطابور لحد ما مهلتها تخلص — وبعدين تقتل عملية الفحص لأنها
+    /// كانت شايلة نفس المعرّف. دلوقتي: معرّف لوحدها، والقتل بمؤقّت مش بمهلة
+    /// استنى.
+    private fun captionAttempt(target: String, client: String, budgetMs: Long): JSONObject? {
+        val name = client.ifEmpty { "default" }
+        val id = "cap_" + UUID.randomUUID().toString()
+        val killer = java.util.Timer()
+        try {
+            killer.schedule(object : java.util.TimerTask() {
+                override fun run() {
+                    try {
+                        YoutubeDL.getInstance().destroyProcessById(id)
+                    } catch (t: Throwable) {
+                        // خلص لوحده قبل المؤقّت.
+                    }
+                }
+            }, budgetMs)
+            return dumpJson(target, client, attempts = 1, id = id)
+        } catch (error: Throwable) {
+            lastProbeError = "caption " + name + ": " + error.javaClass.simpleName + ": " +
+                (error.message ?: "").take(800)
+            lastProbeReport += "\ncaption " + name + " failed: " + error.javaClass.simpleName + ": " +
+                (error.message ?: "").take(800)
+            return null
+        } finally {
+            killer.cancel()
+        }
+    }
+
     private fun fetchCaptions(probeUrl: String, finalUrl: String) {
         run {
             val started = System.currentTimeMillis()
@@ -1422,7 +1509,7 @@ class YtdlpPlugin(
                 }
                 val budget = minOf(captionClientBudgetMs, left)
                 val clientStarted = System.currentTimeMillis()
-                val root = attemptWithDeadline(finalUrl, client, budget)
+                val root = captionAttempt(finalUrl, client, budget)
                 val elapsed = System.currentTimeMillis() - clientStarted
                 if (root == null) {
                     plan.append(client).append('=').append(elapsed).append("ms(fail) ")
@@ -1474,8 +1561,9 @@ class YtdlpPlugin(
                 val resolved = try {
                     resolveFast(target)
                 } catch (error: Throwable) {
-                    lastProbeReport = "resolve failed: " + error.javaClass.simpleName + ": " +
+                    lastProbeError = "resolve failed: " + error.javaClass.simpleName + ": " +
                         (error.message ?: "").take(2000)
+                    lastProbeReport += "\n" + lastProbeError
                     null
                 }
                 val payload: Map<String, Any?>
@@ -1502,7 +1590,7 @@ class YtdlpPlugin(
 
                     val limited = !richEnough(root)
                     val jsonFormats = root.optJSONArray("formats")?.length() ?: 0
-                    lastProbeReport = "probe json: client=" + client + " formats=" + jsonFormats +
+                    lastProbeReport += "\nprobe json: client=" + client + " formats=" + jsonFormats +
                         " limited=" + limited
                     payload = mapOf(
                         "title" to root.optString("title").ifEmpty { "بدون عنوان" },
@@ -1525,7 +1613,7 @@ class YtdlpPlugin(
                     val info = libraryInfoWithDeadline(target) ?: throw IllegalStateException(
                         "الاستخراج أخد وقت أطول من المسموح. جرّب تاني بعد شوية."
                     )
-                    lastProbeReport = "probe fallback getInfo: formats=" + (info.formats?.size ?: 0)
+                    lastProbeReport += "\nprobe fallback getInfo: formats=" + (info.formats?.size ?: 0)
                     payload = mapOf(
                         "title" to (info.title ?: "بدون عنوان"),
                         "uploader" to (info.uploader ?: ""),
@@ -1546,8 +1634,9 @@ class YtdlpPlugin(
             } catch (error: Throwable) {
                 // Throwable وليس Exception: لو مكتبة المحرك الأصلية فشلت في التحميل
                 // بيطلع UnsatisfiedLinkError وهو Error مش Exception، وكان بيقفل التطبيق.
-                lastProbeReport = "probe FAILED: " + error.javaClass.name + ": " +
+                lastProbeError = "probe FAILED: " + error.javaClass.name + ": " +
                     (error.message ?: "").take(20000)
+                lastProbeReport += "\n" + lastProbeError
                 mainHandler.post {
                     result.error(
                         "PROBE_FAILED",
@@ -2357,6 +2446,14 @@ class YtdlpPlugin(
         append("python extracted: exists=").append(pythonDir.exists())
         append(" usr=").append(File(pythonDir, "usr").exists()).append("\n")
         val stagingDir = stagingRoot()
+        try {
+            // من غير mkdirs، StatFs بيرمي استثناء ويرجّع -1 في التقرير.
+            stagingDir.mkdirs()
+        } catch (t: Throwable) {
+            // مش قادرين نعملها: التقرير هيقول -1 وده صادق.
+        }
+        append("probe error: ").append(lastProbeError.ifEmpty { "(none)" }).append("\n")
+        append("probe report: ").append(lastProbeReport.ifEmpty { "(none)" }).append("\n")
         append("staging root: ").append(stagingDir.absolutePath)
         append(" free=").append(try { StatFs(stagingDir.absolutePath).availableBytes } catch (t: Throwable) { -1L })
         append("\n")

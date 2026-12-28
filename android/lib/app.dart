@@ -1467,13 +1467,30 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           durationSeconds: fast.durationSeconds,
           thumbnailUrl: fast.thumbnailUrl,
           subtitles: fast.subtitles,
-          captionsChecked: fast.subtitles.isNotEmpty,
+          // لو الرد جه بجودات يبقى ده رد كامل: قايمة الترجمات اللي فيه هي
+          // الإجابة، مش «لسه بندوّر».
+          captionsChecked: fast.subtitles.isNotEmpty || fast.formats.isNotEmpty,
           // الجودات جاية مع نفس الرد: الشيت بيفتح مليان على طول، والمحرك
           // بيكمّل في الخلفية ويحسّنها لو عنده أحجام أدق.
           formats: fast.formats,
         );
         setState(() => _media = draft);
         _mediaNotifier.value = draft;
+        if (fast.formats.isNotEmpty) {
+          // معانا العنوان والمدة والجودات والأحجام والترجمات من رد واحد.
+          // مفيش أي سبب نستنى المحرك — وانتظاره كان بيحبس الشاشة ورا شاشة
+          // الانتظار لحد ما يفشل.
+          _hidePrepareOverlay();
+          setState(() {
+            _probing = false;
+            _searchResults = <SearchResult>[];
+          });
+          if (openSheet && !_sheetOpened) {
+            _sheetOpened = true;
+            unawaited(_openQualitySheet());
+          }
+          return draft;
+        }
         if (openSheet && !_sheetOpened) {
           _sheetOpened = true;
           unawaited(_openQualitySheet());
@@ -1482,7 +1499,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     // إحنا عارفين العنوان والمدة من نتيجة البحث: بنفتح الشيت على طول بالهيكل
     // المتحرك، والمحرك بيكمّل في الخلفية والقايمة بتتملي وهي مفتوحة.
-    if (openSheet && provisional != null) {
+    if (openSheet && provisional != null && !_sheetOpened) {
       final draft = MediaInfo(
         title: provisional.title,
         uploader: provisional.uploader,
@@ -1544,6 +1561,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return null;
       _hidePrepareOverlay();
+      // عندنا قايمة جودات من المسار السريع بالفعل: فشل المحرك مش فشل
+      // للمستخدم. القايمة شغالة والتنزيل بياخد قراره بنفسه، فمش بنقفل
+      // الشيت ولا بنحطّ خطأ أحمر على الشاشة. ده اللي بيحصل على نت بطيء
+      // لما المحرك يعدّي مهلته وهو مش محتاجينه أصلاً.
+      final haveFast = url == _lastUrl.trim() && (_media?.formats.isNotEmpty ?? false);
+      if (haveFast) return _media;
       if (_sheetOpened) {
         // الشيت اتفتح على الهوية والفحص فشل: بنقفله ونقول السبب بدل ما
         // يفضل بهيكل متحرك للأبد.
@@ -1958,6 +1981,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       onStart: _startDownload,
       onPrepareWatch: prepareForWatch,
     );
+    // الشيت اتقفل: الفحص الجاي لازم يقدر يفتحه تاني.
+    _sheetOpened = false;
   }
 
   /// إلغاء تنزيل شغّال: الحالة بتتغيّر في الواجهة فورًا، وبعدها بنبلغ المحرك.

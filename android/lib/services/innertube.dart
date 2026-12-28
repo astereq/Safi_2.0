@@ -77,7 +77,10 @@ class InnerTubePlayer {
 class InnerTube {
   InnerTube({
     InnerTubeTransport? transport,
-    this.timeout = const Duration(seconds: 5),
+    // رد الـplayer حجمه حوالي ٩٠ كيلوبايت. على نت بطيء (٥ ك.ب/ث) ده لوحده
+    // ١٦ ثانية، فمهلة ٥ ثواني كانت بتفشل المسار السريع على أي شبكة ضعيفة
+    // وترجّع المستخدم للمحرك البطيء.
+    this.timeout = const Duration(seconds: 20),
     this.ttl = const Duration(minutes: 10),
   }) : _transportOverride = transport;
 
@@ -103,6 +106,10 @@ class InnerTube {
   static const String _playerPath = 'player';
   static const String _visitorPath = 'visitor_id';
 
+  /// مفتاح عميل VR. العميل ده هو الوحيد اللي بيرجّع روابط مباشرة من غير
+  /// تسجيل دخول، وبيتقبل بمفتاحه العام بس.
+  static const String _vrKey = 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w';
+
   String? get visitorData => _visitorData;
 
   void close() {
@@ -111,7 +118,7 @@ class InnerTube {
   }
 
   HttpClient _http() => _client ??= HttpClient()
-    ..connectionTimeout = const Duration(seconds: 5)
+    ..connectionTimeout = const Duration(seconds: 10)
     ..idleTimeout = const Duration(seconds: 20);
 
   /// رقم العميل في هيدر X-YouTube-Client-Name.
@@ -124,7 +131,10 @@ class InnerTube {
   /// سياق العميل. كل عميل ليه نسخته وuser agent بتاعه؛ خلطهم بيرجّع
   /// LOGIN_REQUIRED.
   static Map<String, Object?> clientContext(String name, {String? visitorData}) {
-    final base = <String, Object?>{'hl': 'ar', 'gl': 'EG'};
+    // عميل VR بيترفض لو اتبعتله لغة/بلد غير اللي بيعرفهم، فبياخد en/US.
+    final base = name == 'ANDROID_VR'
+        ? <String, Object?>{'hl': 'en', 'gl': 'US'}
+        : <String, Object?>{'hl': 'ar', 'gl': 'EG'};
     final client = switch (name) {
       'ANDROID' => <String, Object?>{
           'clientName': 'ANDROID',
@@ -142,7 +152,7 @@ class InnerTube {
           'deviceModel': 'Quest 3',
           'osName': 'Android',
           'osVersion': '12',
-          'userAgent': 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12) gzip',
+          'userAgent': 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US)',
         },
       _ => <String, Object?>{
           'clientName': 'WEB',
@@ -175,7 +185,8 @@ class InnerTube {
     final version = clientContext(call.client)['clientVersion'];
     if (version is String) request.headers.set('X-YouTube-Client-Version', version);
     final visitor = _visitorData;
-    if (visitor != null && visitor.isNotEmpty) {
+    // عميل VR بيرفض visitorData بتاع الويب: الطلب بيترفض لو اتبعت.
+    if (call.client != 'ANDROID_VR' && visitor != null && visitor.isNotEmpty) {
       request.headers.set('X-Goog-Visitor-Id', visitor);
     }
     for (final entry in call.headers.entries) {
@@ -275,23 +286,31 @@ class InnerTube {
     }
   }
 
-  /// الفحص: ANDROID الأول، وبعده ANDROID_VR. أول رد فيه عنوان بيرجع.
+  /// الفحص: ANDROID_VR الأول، وبعده ANDROID.
+  ///
+  /// الترتيب ده مش تفصيلة: عميل ANDROID القديم بيرجّع هوية الفيديو من غير
+  /// روابط مباشرة، والكود القديم كان بيكاش الرد ده ويرجع على طول، فالمسار
+  /// السريع كله كان بيقف عند قايمة جودات فاضية. دلوقتي الرد من غير جودات
+  /// بيتساب احتياطي، وبندوّر على واحد فيه روابط فعلية.
   Future<InnerTubePlayer?> player(String videoId) async {
     if (videoId.trim().isEmpty) return null;
     final key = 'player:$videoId';
     final hit = _cached(key);
     if (hit is InnerTubePlayer) return hit;
-    final visitor = await ensureVisitorData();
-    for (final client in const <String>['ANDROID', 'ANDROID_VR']) {
+    InnerTubePlayer? partial;
+    for (final client in const <String>['ANDROID_VR', 'ANDROID']) {
+      final isVr = client == 'ANDROID_VR';
+      // عميل VR مابياخدش visitorData: بيتولد من الويب ومابيتقبلش هنا.
+      final visitor = isVr ? null : await ensureVisitorData();
       final body = jsonEncode(<String, Object?>{
-        'context': _context(client, visitorData: visitor ?? _visitorData),
+        'context': _context(client, visitorData: visitor),
         'videoId': videoId,
         'contentCheckOk': true,
         'racyCheckOk': true,
       });
       try {
         final text = await _transport(InnerTubeCall(
-          path: _playerPath,
+          path: isVr ? '$_playerPath?key=$_vrKey' : _playerPath,
           client: client,
           body: body,
         )).timeout(timeout);
@@ -306,13 +325,18 @@ class InnerTube {
           formats: parsed.formats,
           client: client,
         );
+        if (withClient.formats.isEmpty) {
+          // هوية بس، من غير روابط: بنسيبها احتياطي ونكمّل على العميل اللي بعده.
+          partial ??= withClient;
+          continue;
+        }
         _remember(key, withClient);
         return withClient;
       } catch (_) {
         // العميل ده ماردّش: بنجرب اللي بعده.
       }
     }
-    return null;
+    return partial;
   }
 
   /// الجودات من رد الـplayer نفسه. نفس قواعد المحرك: أعلى جودة لكل ارتفاع،
@@ -373,9 +397,19 @@ class InnerTube {
 
     Map? bestAudio;
     for (final format in raw) {
-      if (!'${format['mimeType'] ?? ''}'.startsWith('audio/')) continue;
+      final mime = '${format['mimeType'] ?? ''}';
+      if (!mime.startsWith('audio/')) continue;
       if ('${format['url'] ?? ''}'.trim().isEmpty) continue;
-      if (bestAudio == null || _bitrate(format) > _bitrate(bestAudio)) bestAudio = format;
+      // audio/mp4 الأول: الخيار متسمّي «M4A بدون تحويل»، ولازم يبقى فعلاً
+      // mp4a مش أوبس. أي audio تاني بيتاخد بس لو مفيش mp4 خالص.
+      final isMp4 = mime.startsWith('audio/mp4');
+      final bestMp4 = bestAudio != null &&
+          '${bestAudio['mimeType'] ?? ''}'.startsWith('audio/mp4');
+      if (bestAudio == null ||
+          (isMp4 && !bestMp4) ||
+          (isMp4 == bestMp4 && _bitrate(format) > _bitrate(bestAudio))) {
+        bestAudio = format;
+      }
     }
     final audioSize = bestAudio == null ? null : _sizeBytes(bestAudio);
     out.add(FormatOption(
@@ -514,8 +548,13 @@ class InnerTube {
   static InnerTubePlayer? parsePlayer(String raw) {
     final root = _decode(raw);
     if (root == null) return null;
+    // فيديو مرفوض أو محتاج تسجيل دخول بيرجّع عنوان برضه، وكان بيتقبل
+    // كأنه نجاح بقايمة جودات فاضية.
+    final playability = root['playabilityStatus'];
+    if (playability is Map && '${playability['status'] ?? ''}' != 'OK') return null;
     final details = root['videoDetails'];
     if (details is! Map) return null;
+    if (details['isLive'] == true) return null;
     final title = (details['title'] ?? '').toString();
     if (title.isEmpty) return null;
     final tracks = <SubtitleTrack>[];
