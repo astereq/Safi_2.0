@@ -22,7 +22,12 @@ class InnerTubeCall {
   final String client;
   final Map<String, String> headers;
 
-  Uri get uri => Uri.parse('https://www.youtube.com/youtubei/v1/$path?prettyPrint=false');
+  /// المسار ممكن يبقى جواه استعلام بنفسه (`player?key=...`)، فلازم `&` مش
+  /// `?` تانية. قبل كده المفتاح كان بيتبلع جوّه `prettyPrint=false`، والطلب
+  /// بيرجع مرفوض — وده اللي خلّى المسار السريع يرجّع صفر جودات.
+  Uri get uri => Uri.parse(
+        'https://www.youtube.com/youtubei/v1/$path${path.contains('?') ? '&' : '?'}prettyPrint=false',
+      );
 }
 
 /// نداء خام لـInnerTube: بيرجّع الرد كنص، أو بيرمي استثناء.
@@ -105,6 +110,10 @@ class InnerTube {
   static const String _searchPath = 'search';
   static const String _playerPath = 'player';
   static const String _visitorPath = 'visitor_id';
+
+  /// آخر محاولة فحص: كل عميل وحالته وعدد الجودات اللي رجّعها. بيتحط في
+  /// تقرير التشخيص، عشان أي فشل في المسار السريع يبقى معروف السبب.
+  String lastPlayerTrace = '';
 
   /// مفتاح عميل VR. العميل ده هو الوحيد اللي بيرجّع روابط مباشرة من غير
   /// تسجيل دخول، وبيتقبل بمفتاحه العام بس.
@@ -298,6 +307,7 @@ class InnerTube {
     final hit = _cached(key);
     if (hit is InnerTubePlayer) return hit;
     InnerTubePlayer? partial;
+    final trace = StringBuffer();
     for (final client in const <String>['ANDROID_VR', 'ANDROID']) {
       final isVr = client == 'ANDROID_VR';
       // عميل VR مابياخدش visitorData: بيتولد من الويب ومابيتقبلش هنا.
@@ -314,8 +324,11 @@ class InnerTube {
           client: client,
           body: body,
         )).timeout(timeout);
-        final parsed = parsePlayer(text);
-        if (parsed == null) continue;
+        final parsed = parsePlayer(text, client: client);
+        if (parsed == null) {
+          trace.write(client + '=rejected ');
+          continue;
+        }
         final withClient = InnerTubePlayer(
           title: parsed.title,
           channel: parsed.channel,
@@ -325,6 +338,7 @@ class InnerTube {
           formats: parsed.formats,
           client: client,
         );
+        trace.write(client + '=ok:' + withClient.formats.length.toString() + ' ');
         if (withClient.formats.isEmpty) {
           // هوية بس، من غير روابط: بنسيبها احتياطي ونكمّل على العميل اللي بعده.
           partial ??= withClient;
@@ -332,10 +346,15 @@ class InnerTube {
         }
         _remember(key, withClient);
         return withClient;
-      } catch (_) {
+      } catch (error) {
         // العميل ده ماردّش: بنجرب اللي بعده.
+        final message = error.toString();
+        trace.write(
+          client + '=error:' + (message.length > 60 ? message.substring(0, 60) : message) + ' ',
+        );
       }
     }
+    lastPlayerTrace = trace.toString().trim();
     return partial;
   }
 
@@ -345,7 +364,7 @@ class InnerTube {
   ///
   /// بيرجّع قايمة فاضية لو الرد مفيهوش روابط مباشرة، وساعتها الشيت بيفضل
   /// على الهيكل المتحرك لحد ما المحرك يرد.
-  static List<FormatOption> _formats(Object? streamingData, int duration) {
+  static List<FormatOption> _formats(Object? streamingData, int duration, String client) {
     if (streamingData is! Map) return const <FormatOption>[];
     final raw = <Map>[];
     for (final key in const <String>['formats', 'adaptiveFormats']) {
@@ -356,6 +375,27 @@ class InnerTube {
       }
     }
     if (raw.isEmpty) return const <FormatOption>[];
+
+    // الصوت المنفصل بيتحسب الأول، لأن كل جودة صورة محتاجة رابطه معاها.
+    Map? bestAudio;
+    for (final format in raw) {
+      final mime = '${format['mimeType'] ?? ''}';
+      if (!mime.startsWith('audio/')) continue;
+      if ('${format['url'] ?? ''}'.trim().isEmpty) continue;
+      // audio/mp4 الأول: الخيار متسمّي «M4A بدون تحويل»، ولازم يبقى فعلاً
+      // mp4a مش أوبس. أي audio تاني بيتاخد بس لو مفيش mp4 خالص.
+      final isMp4 = mime.startsWith('audio/mp4');
+      final bestMp4 = bestAudio != null &&
+          '${bestAudio['mimeType'] ?? ''}'.startsWith('audio/mp4');
+      if (bestAudio == null ||
+          (isMp4 && !bestMp4) ||
+          (isMp4 == bestMp4 && _bitrate(format) > _bitrate(bestAudio))) {
+        bestAudio = format;
+      }
+    }
+    final audioUrl = bestAudio == null ? '' : '${bestAudio['url'] ?? ''}'.trim();
+    final userAgent = clientContext(client)['userAgent'];
+    final ua = userAgent is String ? userAgent : null;
 
     final best = <int, Map>{};
     for (final format in raw) {
@@ -392,25 +432,14 @@ class InnerTube {
         formatId: '${format['itag'] ?? ''}',
         hasAudio: withAudio,
         playUrl: withAudio ? '${format['url']}' : null,
+        // الرابط المباشر للصورة: ده اللي بيخلّي التنزيل مايحتاجش المحرك.
+        streamUrl: '${format['url']}',
+        // الجودة دي من غير صوت: بناخد رابط الصوت المنفصل معاها.
+        audioUrl: withAudio || audioUrl.isEmpty ? null : audioUrl,
+        userAgent: ua,
       ));
     }
 
-    Map? bestAudio;
-    for (final format in raw) {
-      final mime = '${format['mimeType'] ?? ''}';
-      if (!mime.startsWith('audio/')) continue;
-      if ('${format['url'] ?? ''}'.trim().isEmpty) continue;
-      // audio/mp4 الأول: الخيار متسمّي «M4A بدون تحويل»، ولازم يبقى فعلاً
-      // mp4a مش أوبس. أي audio تاني بيتاخد بس لو مفيش mp4 خالص.
-      final isMp4 = mime.startsWith('audio/mp4');
-      final bestMp4 = bestAudio != null &&
-          '${bestAudio['mimeType'] ?? ''}'.startsWith('audio/mp4');
-      if (bestAudio == null ||
-          (isMp4 && !bestMp4) ||
-          (isMp4 == bestMp4 && _bitrate(format) > _bitrate(bestAudio))) {
-        bestAudio = format;
-      }
-    }
     final audioSize = bestAudio == null ? null : _sizeBytes(bestAudio);
     out.add(FormatOption(
       id: 'm4a',
@@ -420,6 +449,8 @@ class InnerTube {
       sizeBytes: audioSize,
       audioFormat: 'm4a',
       audioQuality: '0',
+      streamUrl: audioUrl.isEmpty ? null : audioUrl,
+      userAgent: ua,
     ));
     for (final mp3 in const <List<Object>>[
       <Object>['MP3 320', '320', 320000],
@@ -436,6 +467,8 @@ class InnerTube {
         sizeBytes: estimated,
         audioFormat: 'mp3',
         audioQuality: mp3[1] as String,
+        streamUrl: audioUrl.isEmpty ? null : audioUrl,
+        userAgent: ua,
       ));
     }
     return out;
@@ -545,7 +578,7 @@ class InnerTube {
   }
 
   /// قراءة رد الفيديو: الهوية والترجمات.
-  static InnerTubePlayer? parsePlayer(String raw) {
+  static InnerTubePlayer? parsePlayer(String raw, {String client = 'ANDROID_VR'}) {
     final root = _decode(raw);
     if (root == null) return null;
     // فيديو مرفوض أو محتاج تسجيل دخول بيرجّع عنوان برضه، وكان بيتقبل
@@ -588,7 +621,7 @@ class InnerTube {
       durationSeconds: duration,
       thumbnailUrl: _thumbnail(details),
       subtitles: usableSubtitleTracks(tracks),
-      formats: _formats(root['streamingData'], duration),
+      formats: _formats(root['streamingData'], duration, client),
     );
   }
 

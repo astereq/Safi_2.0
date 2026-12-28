@@ -1,5 +1,5 @@
 /// إصدار التطبيق اللي بيتحط في تقرير الخطأ. بيتغيّر مع `pubspec.yaml`.
-const String safiAppVersion = '1.0.0';
+const String safiAppVersion = '1.1.1';
 
 /// الحالات اللي بيشوفها المستخدم على كارت فاشل.
 ///

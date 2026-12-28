@@ -124,7 +124,28 @@ class YtdlpService {
   /// وقت الفحص، بيتغيّر في الاختبارات بس.
   final DateTime Function() _clock;
 
-  Future<MediaInfo> probe(String url) async {
+  /// [note] بيتحط في تقرير التشخيص: بيقول كل عميل InnerTube رجّع إيه، عشان
+  /// أي فشل في المسار السريع يبقى معروف السبب من غير تخمين.
+  /// فحص يوتيوب من غير المحرك: NewPipeExtractor بيقرأ الصفحة بنفسه.
+  /// بيرجّع null لو الرابط مش يوتيوب أو القراءة فشلت، والمسار العادي بيكمّل.
+  Future<MediaInfo?> nativeProbe(String url) async {
+    if (_demo) return null;
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'nativeProbe',
+        {'url': url},
+      );
+      if (raw == null) return null;
+      final media = _mediaFromMap(raw);
+      return media.formats.isEmpty ? null : media;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<MediaInfo> probe(String url, {String? note}) async {
     final key = probeCacheKey(url);
     final cached = _probeCache[key];
     if (cached != null && _clock().difference(cached.at) < _probeTtl) {
@@ -133,7 +154,7 @@ class YtdlpService {
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>(
         'probe',
-        {'url': probeTargetUrl(url)},
+        {'url': probeTargetUrl(url), if (note != null && note.isNotEmpty) 'note': note},
       );
       if (raw == null) {
         throw const YtdlpUnavailable('لم يرجع المحرك أي بيانات عن الرابط.');
@@ -173,6 +194,9 @@ class YtdlpService {
     List<DownloadOption> extras = const <DownloadOption>[],
     /// الترجمة تتحط جوّه الفيديو بعد التنزيل (mov_text/MKV) بدل ملف جنبه.
     bool embedSubtitle = false,
+    /// العنوان ومعرّف الفيديو: التنزيل المباشر بيكتب بيهم اسم الملف.
+    String? title,
+    String? videoId,
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
@@ -186,6 +210,13 @@ class YtdlpService {
         'hasAudio': option.hasAudio,
         'audioFormat': option.audioFormat,
         'audioQuality': option.audioQuality,
+        // روابط الستريم المباشرة من InnerTube: لو موجودة، التنزيل بيمشي
+        // عليها من غير المحرك خالص.
+        'streamUrl': option.streamUrl,
+        'audioUrl': option.audioUrl,
+        'userAgent': option.userAgent,
+        'title': title,
+        'videoId': videoId,
         'folder': folder,
         'stagingKey': stagingKey,
         'resume': resume,
@@ -469,6 +500,17 @@ class YtdlpService {
 
   /// ترجمة اتكتبت في مساحة التطبيق: بتتنشر جنب الفيديو في Movies/Safi.
   /// بترجّع المسار اللي اتحفظ بيه، أو null لو ماقدرتش.
+  /// بيلغي الفحص الشغّال (أحدث فحص بس). البحث والفحص بيقفلوا العملية اللي
+  /// شغّالة دلوقتي، والتنزيلات مابتتأثرش.
+  Future<void> cancelProbe() async {
+    if (_demo) return;
+    try {
+      await _channel.invokeMethod<void>('cancelProbe');
+    } catch (_) {
+      // القناة مش موجودة أو الفحص خلص لوحده: مفيش حاجة نعملها.
+    }
+  }
+
   Future<String?> publishSubtitle({
     required String path,
     String mime = 'application/x-subrip',
@@ -505,6 +547,9 @@ class YtdlpService {
           audioQuality: map['audioQuality'] as String?,
           hasAudio: map['hasAudio'] == true,
           playUrl: (map['playUrl'] as String?)?.isEmpty == true ? null : map['playUrl'] as String?,
+          streamUrl: (map['streamUrl'] as String?)?.isEmpty == true ? null : map['streamUrl'] as String?,
+          audioUrl: (map['audioUrl'] as String?)?.isEmpty == true ? null : map['audioUrl'] as String?,
+          userAgent: map['userAgent'] as String?,
         ),
       );
     }

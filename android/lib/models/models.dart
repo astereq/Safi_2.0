@@ -16,6 +16,9 @@ class FormatOption {
     this.audioQuality,
     this.hasAudio = false,
     this.playUrl,
+    this.streamUrl,
+    this.audioUrl,
+    this.userAgent,
   });
 
   final String id;
@@ -35,6 +38,16 @@ class FormatOption {
   /// بينتهي بعد ساعات، فمش بيتحفظ ولا بيتخزن.
   final String? playUrl;
 
+  /// رابط الستريم المباشر من InnerTube. ده اللي بيخلّي التنزيل مايحتاجش
+  /// المحرك خالص. صلاحيته ساعات، فمش بيتحفظ في السجل.
+  final String? streamUrl;
+
+  /// رابط مسار الصوت المنفصل، للجودات اللي من غير صوت (adaptive).
+  final String? audioUrl;
+
+  /// الـuser agent اللي لازم يتبعت مع التنزيل المباشر، نفس عميل InnerTube.
+  final String? userAgent;
+
   /// قراءة خيار جودة من حدث المحرك (تحديث القايمة بعد الفحص الأول).
   factory FormatOption.fromMap(Map<String, dynamic> map) => FormatOption(
         id: map['id'] as String? ?? '',
@@ -48,6 +61,9 @@ class FormatOption {
         audioQuality: map['audioQuality'] as String?,
         hasAudio: map['hasAudio'] == true,
         playUrl: (map['playUrl'] as String?)?.isEmpty == true ? null : map['playUrl'] as String?,
+        streamUrl: (map['streamUrl'] as String?)?.isEmpty == true ? null : map['streamUrl'] as String?,
+        audioUrl: (map['audioUrl'] as String?)?.isEmpty == true ? null : map['audioUrl'] as String?,
+        userAgent: map['userAgent'] as String?,
       );
 }
 
@@ -135,7 +151,6 @@ class DownloadItem {
     this.percent = 0,
     this.speedBytesPerSecond,
     this.etaSeconds,
-    this.totalBytes,
     this.message,
     this.isDemo = false,
     this.url,
@@ -155,6 +170,9 @@ class DownloadItem {
     this.videoId,
     this.embedSubtitle = false,
     this.subtitleEmbedded = false,
+    this.streamUrl,
+    this.audioUrl,
+    this.userAgent,
   });
 
   String id;
@@ -164,11 +182,6 @@ class DownloadItem {
   double percent;
   double? speedBytesPerSecond;
   int? etaSeconds;
-
-  /// حجم الستريم اللي بينزل دلوقتي زي ما المحرك قاله. بيتبدّل لما يبدأ
-  /// ستريم تاني (الصوت بعد الفيديو)، وبيرجع null لو المحرك مابلّغش.
-  int? totalBytes;
-
   String? message;
   final bool isDemo;
 
@@ -184,6 +197,12 @@ class DownloadItem {
 
   /// الترجمة اتحطت جوّه الفيديو فعلًا.
   bool subtitleEmbedded;
+
+  /// روابط الستريم المباشرة من InnerTube: بيفضلوا مع العنصر عشان التنزيل
+  /// المباشر يشتغل من غير المحرك، حتى لو العنصر رجع من السجل.
+  String? streamUrl;
+  String? audioUrl;
+  String? userAgent;
   final String? formatId;
   final int? height;
   final FormatKind? kind;
