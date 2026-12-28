@@ -17,7 +17,7 @@ import java.net.URL
  * فحص التحديث في الخلفية.
  *
  * الفحص اللي في الواجهة بيشتغل والتطبيق مفتوح بس، فالإشعار ماكانش هييجي
- * أبدًا والتطبيق مقفول. هنا JobScheduler بيفحص كل ٦ ساعات من غير أي مكتبة
+ * أبدًا والتطبيق مقفول. هنا JobScheduler بيفحص كل ربع ساعة من غير أي مكتبة
  * جديدة، وبيكمّل بعد إعادة تشغيل الجهاز (setPersisted + مستقبل الإقلاع).
  *
  * الفحص كل ١٥ دقيقة: ده أقل تكرار بيقبله JobScheduler (JobInfo.MIN_PERIODIC_INTERVAL_MILLIS
@@ -51,9 +51,14 @@ class UpdateCheckJob : JobService() {
         private const val FIRST_JOB_ID = 7412
         /// أقل تكرار بيقبله أندرويد للمهام الدورية.
         private const val INTERVAL_MS = 15L * 60L * 1000L
+        // الريبو اللي بنقرا منه هو ريبو النسخة دي، مش ريبو المشروع الأصلي.
+        // الأصلي بيصدر نسخ بأرقام بناء مختلفة تمامًا، فالفحص كان بيقول «فيه
+        // أحدث» على طول، والضغط على الإشعار يفتح التطبيق يقول «محدّث».
         private const val RELEASES =
-            "https://api.github.com/repos/gamalnasserr7-lang/Safi/releases/latest"
-        private const val PREFS = "safi_updates"
+            "https://api.github.com/repos/astereq/Safi_2.0/releases/latest"
+        // اسم جديد للتخزين عشان الـETag و«آخر إصدار اتكلمنا عنه» بتوع الريبو
+        // القديم مايتحسبوش على الجديد.
+        private const val PREFS = "safi_updates_v2"
         private const val KEY_NOTIFIED = "notified_version"
         private const val KEY_ETAG = "release_etag"
 
@@ -111,15 +116,17 @@ class UpdateCheckJob : JobService() {
             if (!UpdateNotifications.canPost(context)) return
             val remote = versionCodeIn(fetch(context)) ?: return
             val current = installedVersionCode(context)
-            if (remote <= current) {
+            // المقارنة برقم البناء على الناحيتين، زي التطبيق: رقم الـAPK فيه
+            // إزاحة المعمارية، ورقم الإصدار على GitHub مش فيه.
+            if (buildNumber(remote) <= buildNumber(current)) {
                 UpdateNotifications.clear(context)
                 return
             }
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            // إشعار واحد لكل إصدار: الفحص بيلف كل ٦ ساعات، ومش عايزين إشعار
+            // إشعار واحد لكل إصدار: الفحص بيلف كل ربع ساعة، ومش عايزين إشعار
             // جديد كل مرة لنفس النسخة.
-            if (prefs.getInt(KEY_NOTIFIED, 0) == remote) return
-            prefs.edit().putInt(KEY_NOTIFIED, remote).apply()
+            if (prefs.getInt(KEY_NOTIFIED, 0) == buildNumber(remote)) return
+            prefs.edit().putInt(KEY_NOTIFIED, buildNumber(remote)).apply()
             UpdateNotifications.showAvailable(context, remote)
         }
 
@@ -165,6 +172,13 @@ class UpdateCheckJob : JobService() {
             }
         }
 
+        /// رقم البناء من رقم الإصدار الكامل: آخر ٣ أرقام.
+        private fun buildNumber(code: Int): Int {
+            if (code <= 0) return 0
+            val build = code % 1000
+            return if (build == 0) code else build
+        }
+
         private fun installedVersionCode(context: Context): Int {
             return try {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -194,6 +208,10 @@ class UpdateBootReceiver : BroadcastReceiver() {
         when (intent?.action) {
             Intent.ACTION_BOOT_COMPLETED -> UpdateCheckJob.schedule(context)
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                // التطبيق اتحدّث: أي إشعار «فيه إصدار جديد» كان ظاهر بقى
+                // قديم. بنشيله هنا، لأن الفحص اللي بعد كده ممكن ياخد ٣٠٤
+                // (مفيش جديد) ويرجع من غير ما يلمس الإشعار.
+                UpdateNotifications.clear(context)
                 UpdateCheckJob.schedule(context)
                 UpdateCheckJob.scheduleFirstCheck(context)
             }
