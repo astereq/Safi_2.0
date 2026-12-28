@@ -13,6 +13,9 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // NewPipeExtractor مبني بـJava 17 وبيستخدم واجهات أحدث من
+        // minSdk بتاعنا، والـdesugaring هو اللي بيخلّيها تشتغل على أندرويد ٧+.
+        isCoreLibraryDesugaringEnabled = true
     }
 
     defaultConfig {
@@ -69,6 +72,11 @@ dependencies {
     // محرك التنزيل: yt-dlp + Python داخل المكتبة (GPL-3.0).
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+
+    // محرك يوتيوب الجديد: قراءة صفحة الفيديو بجافا خالص، من غير بايثون.
+    // (GPL-3.0، زي محرك yt-dlp اللي في المشروع أصلاً.)
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
 }
 
 kotlin {
