@@ -64,6 +64,39 @@ void main() {
     });
   });
 
+
+  group('IPv6 محلي أو خاص بيترفض زي IPv4', () {
+    const rejected = <String>[
+      'http://[::1]/video',
+      'http://[::]/video',
+      'http://[fc00::1]/video',
+      'http://[fd12:3456:789a::1]/video',
+      'http://[fe80::1]/video',
+      'http://[febf::1]/video',
+      'http://[::ffff:192.168.1.1]/video',
+      'http://[::ffff:7f00:1]/video',
+      'http://[::ffff:10.0.0.1]/video',
+      'http://[2001:db8::1]/video',
+      'https://100.64.0.1/video',
+    ];
+    for (final input in rejected) {
+      test('بيرفض $input', () {
+        expect(UrlValidator.problem(input), isNotNull, reason: 'accepted $input');
+      });
+    }
+
+    const accepted = <String>[
+      'http://[2606:4700:4700::1111]/video',
+      'http://[2001:4860:4860::8888]/video',
+      'https://100.128.0.1/video',
+    ];
+    for (final input in accepted) {
+      test('بيقبل $input', () {
+        expect(UrlValidator.problem(input), isNull, reason: 'rejected $input');
+      });
+    }
+  });
+
   test('سبب الرفض بيتقال بالعربي', () {
     expect(UrlValidator.problem('file:///etc/passwd'), contains('http'));
     expect(UrlValidator.problem('http://192.168.1.1/x'), contains('محلية'));

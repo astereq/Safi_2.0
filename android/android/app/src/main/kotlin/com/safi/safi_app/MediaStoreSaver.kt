@@ -41,8 +41,16 @@ object MediaStoreSaver {
                 val resolver = context.contentResolver
                 val uri = resolver.insert(collection, values)
                 if (uri != null) {
-                    resolver.openOutputStream(uri)?.use { output ->
-                        source.inputStream().use { input -> input.copyTo(output) }
+                    // نسخ كامل ومتحقق منه: openOutputStream ممكن ترجّع null
+                    // (مساحة، صلاحية، مزوّد مش متاح)، وساعتها لو كمّلنا كنا
+                    // بنعلّم الصف «خلص» وبنمسح الملف الأصلي — ضياع كامل.
+                    if (!copyInto(resolver, uri, source)) {
+                        try {
+                            resolver.delete(uri, null, null)
+                        } catch (t: Throwable) {
+                            // صف معلّق: مش بيبان للمستخدم.
+                        }
+                        return keepInAppStorage(context, source, isAudio)
                     }
                     val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                     resolver.update(uri, done, null, null)
@@ -74,8 +82,13 @@ object MediaStoreSaver {
     /// ملفات الترجمة مش فيديو ولا صوت، فمكانها مجموعة Downloads في MediaStore
     /// مع نفس المسار النسبي: بتظهر في تطبيق الملفات جنب الفيديو، وتقدر أي
     /// مشغّل يلاقيها. لو فشل أي حاجة، الملف بيفضل في مساحة التطبيق.
-    fun publishText(context: Context, source: File, mime: String): String {
-        val displayName = safeDisplayName(source.name)
+    /// [videoStem] اسم ملف الفيديو المحفوظ من غير امتداده: لو MediaStore
+    /// غيّر اسم الفيديو لـ«العنوان (1).mp4»، الترجمة بتتسمّى «العنوان (1).srt»
+    /// بدل «العنوان.srt»، والمشغّل بيلاقيها.
+    fun publishText(context: Context, source: File, mime: String, videoStem: String? = null): String {
+        val extension = source.extension.ifEmpty { "srt" }
+        val wanted = if (videoStem != null && videoStem.isNotBlank()) "$videoStem.$extension" else source.name
+        val displayName = safeDisplayName(wanted)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -88,8 +101,16 @@ object MediaStoreSaver {
                 val resolver = context.contentResolver
                 val uri = resolver.insert(collection, values)
                 if (uri != null) {
-                    resolver.openOutputStream(uri)?.use { output ->
-                        source.inputStream().use { input -> input.copyTo(output) }
+                    // نسخ كامل ومتحقق منه: openOutputStream ممكن ترجّع null
+                    // (مساحة، صلاحية، مزوّد مش متاح)، وساعتها لو كمّلنا كنا
+                    // بنعلّم الصف «خلص» وبنمسح الملف الأصلي — ضياع كامل.
+                    if (!copyInto(resolver, uri, source)) {
+                        try {
+                            resolver.delete(uri, null, null)
+                        } catch (t: Throwable) {
+                            // صف معلّق: مش بيبان للمستخدم.
+                        }
+                        return keepInAppStorage(context, source, false)
                     }
                     val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                     resolver.update(uri, done, null, null)
@@ -102,6 +123,29 @@ object MediaStoreSaver {
             }
         }
         return keepInAppStorage(context, source, false)
+    }
+
+    /// بينسخ الملف لصف MediaStore ويتأكد إن كل البايتات اتكتبت.
+    ///
+    /// بيرجّع false لو مفيش stream أو لو النسخة ناقصة — واللي بينادي عليه
+    /// بيمسح الصف المعلّق ويسيب الملف الأصلي في مساحة التطبيق.
+    private fun copyInto(resolver: ContentResolver, uri: Uri, source: File): Boolean {
+        return try {
+            val output = resolver.openOutputStream(uri) ?: return false
+            output.use { sink ->
+                source.inputStream().use { input -> input.copyTo(sink) }
+                sink.flush()
+            }
+            // الحجم لازم يطابق: نسخة ناقصة أخطر من فشل واضح.
+            val written = try {
+                resolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+            } catch (t: Throwable) {
+                null
+            }
+            written == null || written >= source.length()
+        } catch (t: Throwable) {
+            false
+        }
     }
 
     /// الاسم اللي MediaStore سجّله فعلًا للملف.

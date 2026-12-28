@@ -17,12 +17,49 @@ const ALLOWED_SCHEMES = new Set(['http:', 'https:']);
 const CONTROL = /[\u0000-\u001F\u007F]/;
 
 // localhost, 127/8, 10/8, 172.16/12, 192.168/16, 169.254/16 and ::1.
+// Splits an IPv6 address into eight 16-bit groups, or null when unreadable.
+function expandV6(value) {
+  const halves = String(value).split('::');
+  if (halves.length > 2) return null;
+  const parse = (text) => {
+    if (!text) return [];
+    const out = [];
+    for (const group of text.split(':')) {
+      if (!group || group.length > 4 || !/^[0-9a-f]+$/.test(group)) return null;
+      out.push(parseInt(group, 16));
+    }
+    return out;
+  };
+  const head = parse(halves[0]);
+  if (!head) return null;
+  const tail = halves.length === 2 ? parse(halves[1]) : [];
+  if (!tail) return null;
+  if (halves.length === 1 && head.length !== 8) return null;
+  const zeros = 8 - head.length - tail.length;
+  if (zeros < 0) return null;
+  return [...head, ...new Array(zeros).fill(0), ...tail];
+}
+
 function isLocalOrPrivateHost(host) {
   let value = String(host || '').toLowerCase().trim();
   if (value.startsWith('[') && value.endsWith(']')) value = value.slice(1, -1);
   if (!value) return true;
   if (value === 'localhost' || value.endsWith('.localhost')) return true;
   if (value === '::1' || value === '0:0:0:0:0:0:0:1') return true;
+  // IPv6 ranges the same way IPv4 private ranges are covered: ::, fc00::/7,
+  // fe80::/10, fec0::/10 and the documentation range.
+  if (value.includes(':') && !value.startsWith('::ffff:')) {
+    const groups = expandV6(value);
+    if (!groups) return true;
+    if (groups.every((group) => group === 0)) return true;
+    if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return true;
+    const first = groups[0];
+    if ((first & 0xfe00) === 0xfc00) return true;
+    if ((first & 0xffc0) === 0xfe80) return true;
+    if ((first & 0xffc0) === 0xfec0) return true;
+    if (first === 0x2001 && groups[1] === 0x0db8) return true;
+    return false;
+  }
   if (value.startsWith('::ffff:')) {
     // Node's URL parser normalises an IPv4-mapped address to hex groups
     // (::ffff:127.0.0.1 becomes ::ffff:7f00:1), so both shapes are handled.

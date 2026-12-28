@@ -1,0 +1,160 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:safi_app/services/innertube.dart';
+
+/// InnerTube: بحث وهوية وترجمات من رد يوتيوب نفسه، وكل فشل بيرجّع null
+/// عشان المحرك يكمّل.
+const _searchJson = '''
+{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[
+{"itemSectionRenderer":{"contents":[
+{"videoRenderer":{"videoId":"OZeoWbXD9cw","title":{"runs":[{"text":"قهوة فايق"}]},
+ "lengthText":{"simpleText":"1:02:05"},"viewCountText":{"simpleText":"1,234,567 مشاهدة"},
+ "ownerText":{"runs":[{"text":"قناة"}]},
+ "thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/OZeoWbXD9cw/hq.jpg"}]}}}
+]}}]}}}},
+"continuationCommand":{"token":"TOKEN-2"}}
+''';
+
+const _playerJson = '''
+{"videoDetails":{"title":"A1 English Listening Practice","author":"Listening Time","lengthSeconds":"223",
+ "thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/erjMgola4fQ/hq.jpg"}]}},
+ "captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[
+  {"languageCode":"en","kind":"asr","name":{"simpleText":"English (auto)"},"baseUrl":"https://www.youtube.com/api/timedtext?v=erjMgola4fQ&lang=en"},
+  {"languageCode":"en","kind":"","name":{"simpleText":"English"},"baseUrl":"https://www.youtube.com/api/timedtext?v=erjMgola4fQ&lang=en2"}
+ ]}}}
+''';
+
+
+/// الشكل الجديد للبحث: lockupViewModel بدل videoRenderer، وفيه شورت لازم يتخطى.
+const _lockupJson = '''
+{"contents":{"lockupViewModel":{"contentId":"AAA111bbb22","contentType":"LOCKUP_CONTENT_TYPE_VIDEO",
+ "metadata":{"lockupMetadataViewModel":{"title":{"content":"فيديو بالشكل الجديد"},
+  "metadata":{"contentMetadataViewModel":{"metadataRows":[
+   {"metadataParts":[{"text":{"content":"قناة تانية"}},{"text":{"content":"12 ألف مشاهدة"}}]}]}}}},
+ "thumbnailViewModel":{"thumbnailViewModel":{"image":{"sources":[{"url":"https://i.ytimg.com/vi/AAA111bbb22/hq.jpg"}]},
+  "overlays":[{"thumbnailOverlayBadgeViewModel":{"thumbnailBadges":[
+   {"thumbnailBadgeViewModel":{"text":"8:15"}}]}}]}}},
+ "shortsLockupViewModel":{"entityId":"shorts-shelf","onTap":{"reelWatchEndpoint":{"videoId":"SHORT123456"}}}}}
+''';
+
+void _newTests() {
+  test('الشكل الجديد للبحث بيتقرا، والشورتس بتتخطى', () async {
+    final tube = InnerTube(transport: (call) async => _lockupJson);
+    final found = await tube.search('قهوة');
+    expect(found, isNotNull);
+    expect(found!.results.length, 1);
+    expect(found.results.single.id, 'AAA111bbb22');
+    expect(found.results.single.title, 'فيديو بالشكل الجديد');
+    expect(found.results.single.uploader, 'قناة تانية');
+    expect(found.results.single.viewCount, 12000);
+    expect(found.results.single.durationSeconds, 495);
+    expect(found.results.any((result) => result.id == 'SHORT123456'), isFalse);
+  });
+
+  test('البحث بيطلب فيديوهات بس وبياخد visitorData من الرد', () async {
+    var searchBody = '';
+    var playerBody = '';
+    final tube = InnerTube(transport: (call) async {
+      if (call.path == 'search') {
+        searchBody = call.body;
+        return '''{"responseContext":{"visitorData":"VISITOR-1"},"contents":{"videoRenderer":
+          {"videoId":"OZeoWbXD9cw","title":{"runs":[{"text":"x"}]}}}}''';
+      }
+      playerBody = call.body;
+      return _playerJson;
+    });
+    await tube.search('قهوة');
+    expect(searchBody, contains('EgIQAQ'));
+    expect(tube.visitorData, 'VISITOR-1');
+    await tube.player('erjMgola4fQ');
+    expect(playerBody, contains('VISITOR-1'));
+  });
+
+  test('الفحص بيبدأ بـANDROID وبعده ANDROID_VR', () async {
+    final clients = <String>[];
+    final tube = InnerTube(transport: (call) async {
+      // نداء visitor_id مش جزء من الترتيب: بنسجل نداءات الفحص بس.
+      if (call.path == 'player') clients.add(call.client);
+      if (call.path == 'player' && call.client == 'ANDROID') {
+        return '''{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}''';
+      }
+      return _playerJson;
+    });
+    final info = await tube.player('erjMgola4fQ');
+    expect(info, isNotNull);
+    expect(info!.client, 'ANDROID_VR');
+    expect(clients, <String>['ANDROID', 'ANDROID_VR']);
+  });
+
+  test('التعليقات بتعلّم اللغة القابلة للترجمة', () {
+    const raw = '''{"videoDetails":{"title":"t","lengthSeconds":"10"},
+      "captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[
+      {"languageCode":"en","baseUrl":"https://x/1","isTranslatable":true,
+       "name":{"simpleText":"English"}}]}}}''';
+    final info = InnerTube.parsePlayer(raw);
+    expect(info, isNotNull);
+    expect(info!.subtitles.single.translatable, isTrue);
+  });
+}
+
+void main() {
+  _newTests();
+  test('البحث بيتقرا: صفوف وثاني صفحة', () async {
+    final tube = InnerTube(transport: (call) async {
+      expect(call.path, 'search');
+      expect(call.body, contains('قهوة'));
+      return _searchJson;
+    });
+    final found = await tube.search('قهوة');
+    expect(found, isNotNull);
+    expect(found!.results.single.id, 'OZeoWbXD9cw');
+    expect(found.results.single.title, 'قهوة فايق');
+    expect(found.results.single.durationSeconds, 3725);
+    expect(found.results.single.viewCount, 1234567);
+    expect(found.continuation, 'TOKEN-2');
+  });
+
+  test('الـplayer بيرجّع الهوية وقايمة الترجمات، والمرفوعة بتغلب التلقائي', () async {
+    final tube = InnerTube(transport: (call) async => _playerJson);
+    final info = await tube.player('erjMgola4fQ');
+    expect(info, isNotNull);
+    expect(info!.title, 'A1 English Listening Practice');
+    expect(info.durationSeconds, 223);
+    // نفس اللغة مرتين: واحد بس بيفضل.
+    expect(info.subtitles.length, 1);
+    expect(info.subtitles.single.code, 'en');
+  });
+
+  test('فشل الشبكة بيرجّع null بدل ما يرمي', () async {
+    final tube = InnerTube(transport: (call) async => throw Exception('down'));
+    expect(await tube.search('x'), isNull);
+    expect(await tube.player('x'), isNull);
+  });
+
+  test('رد مش مفهوم بيرجّع null', () async {
+    final tube = InnerTube(transport: (call) async => '<html>');
+    expect(await tube.search('x'), isNull);
+    expect(await tube.player('x'), isNull);
+  });
+
+  test('مهلة: بيرجّع null بدل ما يعلّق', () async {
+    final tube = InnerTube(
+      transport: (call) => Completer<String>().future,
+      timeout: const Duration(milliseconds: 50),
+    );
+    expect(await tube.search('x'), isNull);
+  });
+
+  test('النتيجة بتتكاش، والنداء التاني مش بيطلع', () async {
+    var calls = 0;
+    final tube = InnerTube(transport: (call) async {
+      calls++;
+      return _searchJson;
+    });
+    await tube.search('قهوة');
+    await tube.search('قهوة');
+    expect(calls, 1);
+  });
+}

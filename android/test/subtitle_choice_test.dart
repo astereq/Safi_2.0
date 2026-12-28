@@ -27,7 +27,7 @@ MediaInfo _media({bool withSubtitles = true}) => MediaInfo(
 void main() {
   group('اسم ملف الترجمة', () {
     test('الاسم واللغة والامتداد', () {
-      expect(subtitleFileName('فيديو تجربة', 'ar'), 'فيديو تجربة.ar.vtt');
+      expect(subtitleFileName('فيديو تجربة', 'ar'), 'فيديو تجربة.ar.srt');
     });
 
     test('أي حرف يقدر يخرج الملف بره المجلد بيتشال', () {
@@ -35,13 +35,13 @@ void main() {
       expect(name.contains('/'), isFalse);
       expect(name.contains('\\'), isFalse);
       expect(name.contains(':'), isFalse);
-      expect(name.endsWith('.ar.vtt'), isTrue);
+      expect(name.endsWith('.ar.srt'), isTrue);
     });
 
     test('عنوان فاضي أو لغة غريبة', () {
-      expect(subtitleFileName('   ', 'ar'), 'safi.ar.vtt');
-      expect(subtitleFileName('x', ''), 'x.vtt');
-      expect(subtitleFileName('x', 'a b!'), 'x.ab.vtt');
+      expect(subtitleFileName('   ', 'ar'), 'safi.ar.srt');
+      expect(subtitleFileName('x', ''), 'x.srt');
+      expect(subtitleFileName('x', 'a b!'), 'x.ab.srt');
     });
   });
 
@@ -83,7 +83,7 @@ void main() {
                     media: _media(),
                     folder: 'Movies/Safi',
                     folders: SaveFolders.fallback,
-                    onStart: (option, extras, subtitle) => chosen = subtitle,
+                    onStart: (option, extras, subtitle, {embedSubtitle = false}) => chosen = subtitle,
                   ),
                   child: const Text('open'),
                 ),
@@ -129,7 +129,7 @@ void main() {
                     media: _media(withSubtitles: false),
                     folder: 'Movies/Safi',
                     folders: SaveFolders.fallback,
-                    onStart: (option, extras, subtitle) {},
+                    onStart: (option, extras, subtitle, {embedSubtitle = false}) {},
                   ),
                   child: const Text('open'),
                 ),

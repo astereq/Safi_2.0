@@ -74,7 +74,10 @@ class YtdlpPlugin(
     private var lastProbeReport: String = ""
     // عملاء يوتيوب بالترتيب. الفاضي معناه إعدادات المكتبة الافتراضية، وبعده
     // عملاء تانية لحد ما واحد يرجع قايمة جودات كاملة بأحجامها.
-    private val clientOrder = listOf("", "tv", "web_safari", "android_vr")
+    // قايمة عملاء واحدة بتتبعت للمحرك مرة واحدة، وهو بيجرّبها بالترتيب لوحده.
+    // android_vr الأول لأنه الأسرع، وبعده web وtv اللي بيرجّعوا الترجمات
+    // وقوايم أوسع.
+    private val clientChain = "android_vr,web,tv"
     // كاش الاستخراج في الذاكرة، بوقت مع كل مدخل: نتيجة أقدم من نص ساعة
     // بتبقى بايتة (روابط التشغيل وقوايم الجودات بتتغيّر)، فبنرميها ونسأل
     // المحرك تاني بدل ما نستخدمها.
@@ -88,9 +91,21 @@ class YtdlpPlugin(
     private val probeFirstBudgetMs = 9_000L
     private val probeFallbackBudgetMs = 8_000L
     private val probeTotalBudgetMs = 28_000L
+
+    // عملاء بيرجّعوا قايمة الترجمات في نفس استخراج الفيديو. العميل اللي بيكسب
+    // الفحص بسرعة (android_vr مثلاً) مابيرجّعهاش، فبنسأل واحد من دول بعديه.
+    private val captionClientOrder = listOf("tv", "web", "mweb")
+    private val captionClientBudgetMs = 7_000L
+    private val captionTotalBudgetMs = 20_000L
     // كل محاولة بتاخد ثريد لوحدها، عشان المهلة تبقى من عندنا: اللي بيعدّي
     // وقته بنسيبه ونبدأ اللي بعده فورًا.
-    private val probePool = java.util.concurrent.Executors.newCachedThreadPool()
+    // فحصين في نفس الوقت بالكتير: الفحص بيشغّل بايثون، وأكتر من اتنين على
+    // جهاز متوسط بيخلص بالجهاز وهو بينفد الذاكرة.
+    private val probePool = java.util.concurrent.Executors.newFixedThreadPool(2)
+
+    /// شغل الترجمات: ثريدين بالكتير، ونفس الفيديو مايتكررش.
+    private val captionPool = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private val captionJobs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     /// أزمنة آخر فحص لكل عميل، بتظهر في صفحة الأدمن.
     @Volatile
     private var probeTimings: String = ""
@@ -123,11 +138,19 @@ class YtdlpPlugin(
         val allowedExtraOptions = setOf(
             "--download-sections",
             "--force-keyframes-at-cuts",
+            // الترجمة: المحرك هو اللي بينزّل ملفها مع الفيديو.
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            "--convert-subs",
+            "--sub-format",
         )
 
         /// أقصى عدد تنزيلات في نفس الوقت. الواجهة بتحصر الاختيار في ١ إلى ٥،
         /// والرقم هنا لازم يفضل مساوي أو أكبر.
-        const val MAX_PARALLEL_DOWNLOADS = 5
+        // تنزيلين في نفس الوقت بالكتير: كل تنزيل فيه بايثون وffmpeg، وأكتر
+        // من كده على جهاز متوسط بيخلّي النظام يقتل العملية (OOM).
+        const val MAX_PARALLEL_DOWNLOADS = 2
 
     }
 
@@ -242,9 +265,14 @@ class YtdlpPlugin(
         // بتحاول تاني. لو الملف التنفيذي مش موجود، بنمسح المجلد ونفكّه من جديد.
         val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
         val ffmpegDir = File(packages, "ffmpeg")
-        val binDir = File(ffmpegDir, "usr/bin")
+        // أرشيف المكتبة (libffmpeg.zip.so في الـAAR) بيفك `usr/lib` بس — مفيش
+        // `usr/bin` خالص. الفحص القديم كان بيدوّر على usr/bin، فكان بيفشل كل
+        // مرة، وبنمسح ٧٥ ميجا ونفكّهم من جديد مع كل تشغيل للتطبيق.
+        // العلامة الصح هي مكتبة فك الترميز نفسها.
+        val libDir = File(ffmpegDir, "usr/lib")
         val hasBinary = try {
-            binDir.list()?.any { it.startsWith("ffmpeg") } == true
+            libDir.list()?.any { it.startsWith("libavcodec.so") } == true ||
+                File(ffmpegDir, "usr/bin").list()?.any { it.startsWith("ffmpeg") } == true
         } catch (t: Throwable) {
             false
         }
@@ -263,6 +291,69 @@ class YtdlpPlugin(
             } catch (again: Throwable) {
                 // مفيش ffmpeg: هنشتغل من غيره، والتنزيل بملف واحد بيفضل شغّال.
             }
+        }
+    }
+
+    /// مسار ffmpeg اللي المكتبة فكّته.
+    private fun ffmpegBinary(): File? {
+        val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
+        val binDir = File(File(packages, "ffmpeg"), "usr/bin")
+        return try {
+            binDir.listFiles()?.firstOrNull { it.name.startsWith("ffmpeg") && it.canExecute() }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /// بيدمج الترجمة جوّه الفيديو بنسخ مباشر (من غير إعادة ترميز).
+    ///
+    /// mp4 → mov_text، mkv → srt. webm وأي حاوية تانية بترجّع null، وساعتها
+    /// الترجمة بتتنشر كملف جنب الفيديو. الملف الأصلي بيتبدّل بالنسخة
+    /// المدمجة بنفس الاسم، فالنشر بيطلع بنفس الاسم اللي المستخدم متوقعه.
+    private fun muxSubtitleInto(video: File, subtitle: File): File? {
+        val ext = video.extension.lowercase()
+        if (ext != "mp4" && ext != "mkv") return null
+        val binary = ffmpegBinary() ?: return null
+        val temp = File(video.parentFile, video.nameWithoutExtension + ".mux." + ext)
+        if (temp.exists()) temp.delete()
+        val subtitleCodec = if (ext == "mp4") "mov_text" else "srt"
+        val command = listOf(
+            binary.absolutePath,
+            "-y",
+            "-loglevel", "error",
+            "-i", video.absolutePath,
+            "-i", subtitle.absolutePath,
+            "-map", "0",
+            "-map", "1",
+            "-c:v", "copy",
+            "-c:a", "copy",
+            "-c:s", subtitleCodec,
+            temp.absolutePath,
+        )
+        return try {
+            val process = ProcessBuilder(command).redirectErrorStream(true).start()
+            val finished = process.waitFor(25, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) {
+                process.destroyForcibly()
+                temp.delete()
+                return null
+            }
+            if (process.exitValue() != 0 || !temp.exists() || temp.length() == 0L) {
+                temp.delete()
+                return null
+            }
+            if (!video.delete() || !temp.renameTo(video)) {
+                temp.delete()
+                return null
+            }
+            video
+        } catch (t: Throwable) {
+            try {
+                temp.delete()
+            } catch (ignored: Throwable) {
+                // ملف مؤقت، مش مشكلة.
+            }
+            null
         }
     }
 
@@ -823,7 +914,10 @@ class YtdlpPlugin(
     /// لو الملف مش موجود.
     private fun publishSubtitle(call: MethodCall, result: MethodChannel.Result) {
         val rawPath = call.argument<String>("path")
-        val mime = call.argument<String>("mime") ?: "text/vtt"
+        val mime = call.argument<String>("mime") ?: "application/x-subrip"
+        // اسم ملف الفيديو المحفوظ فعلًا: الترجمة بتاخد نفس الاسم عشان أي
+        // مشغّل يلاقيها، حتى لو MediaStore غيّر اسم الفيديو (« (1)» مثلًا).
+        val videoName = call.argument<String>("videoName")
         if (rawPath.isNullOrBlank()) {
             result.success(null)
             return
@@ -834,7 +928,7 @@ class YtdlpPlugin(
             return
         }
         try {
-            result.success(MediaStoreSaver.publishText(context, source, mime))
+            result.success(MediaStoreSaver.publishText(context, source, mime, videoName))
         } catch (t: Throwable) {
             result.success(null)
         }
@@ -884,7 +978,54 @@ class YtdlpPlugin(
      * بيانات الفيديو من المحرك نفسه (JSON). المحاولة التانية جوّه الفحص،
      * عشان أول فشل شبكة عابر مايوصلش للمستخدم.
      */
-    private fun dumpJson(target: String, client: String = "", attempts: Int = 2): JSONObject {
+    /// معرّفات الفحص الحالية: `probe_<uuid>`. التنزيلات `dl_<uuid>`، فإلغاء
+    /// فحص قديم مستحيل يلمس تنزيل شغّال.
+    private var activeProbeId: String? = null
+
+    /// بيبدأ فحص جديد ويلغي اللي قبله (أحدث فحص بيكسب).
+    private fun startProbe() {
+        val previous = activeProbeId
+        activeProbeId = "probe_" + UUID.randomUUID().toString()
+        if (previous != null) {
+            try {
+                YoutubeDL.getInstance().destroyProcessById(previous)
+            } catch (t: Throwable) {
+                // مفيش عملية بالمعرّف ده: خلص لوحده.
+            }
+        }
+    }
+
+    private fun currentProbeId(): String =
+        activeProbeId ?: ("probe_" + UUID.randomUUID().toString()).also { activeProbeId = it }
+
+    /// استدعاء المكتبة القديم بمهلة: نفس أسلوب attemptWithDeadline، لكن من
+    /// غير معرّف عملية (المكتبة مش بتقبل واحد هنا)، فبنوقف الاستنى بس.
+    private fun libraryInfoWithDeadline(
+        target: String,
+        budgetMs: Long = 12_000,
+    ): com.yausername.youtubedl_android.mapper.VideoInfo? {
+        val future = probePool.submit(
+            java.util.concurrent.Callable {
+                @Suppress("DEPRECATION")
+                YoutubeDL.getInstance().getInfo(target)
+            }
+        )
+        return try {
+            future.get(budgetMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (timeout: java.util.concurrent.TimeoutException) {
+            future.cancel(true)
+            lastProbeReport += "\ngetInfo timeout after " + budgetMs + "ms"
+            null
+        } catch (error: java.util.concurrent.ExecutionException) {
+            lastProbeReport += "\ngetInfo failed: " + (error.cause?.message ?: "").take(400)
+            null
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        }
+    }
+
+    private fun dumpJson(target: String, client: String = "", attempts: Int = 2, id: String = ""): JSONObject {
         var lastError: Throwable? = null
         for (attempt in 0 until attempts) {
             try {
@@ -898,7 +1039,7 @@ class YtdlpPlugin(
                 if (client.isNotEmpty()) {
                     request.addOption("--extractor-args", "youtube:player_client=$client")
                 }
-                val run = YoutubeDL.getInstance().execute(request)
+                val run = YoutubeDL.getInstance().execute(request, id.ifEmpty { currentProbeId() })
                 val text = run.out.trim()
                 if (text.isEmpty()) {
                     throw IllegalStateException("مفيش رد من المحرك.")
@@ -948,53 +1089,43 @@ class YtdlpPlugin(
      */
     private fun resolveFast(target: String): Pair<JSONObject, String> {
         cached(target)?.let { return it }
-        val totalStart = System.currentTimeMillis()
-        val timings = StringBuilder()
-        var partial: Pair<JSONObject, String>? = null
-        var attempted = false
-        for ((index, client) in clientOrder.withIndex()) {
-            val left = probeTotalBudgetMs - (System.currentTimeMillis() - totalStart)
-            if (left <= 0L) {
-                timings.append("(budget out) ")
-                break
-            }
-            val budget = minOf(if (index == 0) probeFirstBudgetMs else probeFallbackBudgetMs, left)
-            val name = client.ifEmpty { "default" }
-            val startedAt = System.currentTimeMillis()
-            attempted = true
-            val root = attemptWithDeadline(target, client, budget)
-            val elapsed = System.currentTimeMillis() - startedAt
-            if (root == null) {
-                timings.append(name).append('=').append(elapsed).append("ms(fail) ")
-                continue
-            }
-            val rich = richEnough(root)
-            timings.append(name).append('=').append(elapsed).append("ms")
-            timings.append(if (rich) " " else "(partial) ")
-            if (rich) {
-                val pair = root to client
-                remember(target, pair)
-                probeTimings = timings.toString().trim()
-                lastProbeReport = "probe plan: " + probeTimings
-                return pair
-            }
-            // مش كفاية: بنحتفظ بيه كأحسن حاجة لحد دلوقتي ونكمل على اللي بعده.
-            if (partial == null) partial = root to client
+        val startedAt = System.currentTimeMillis()
+        // محاولة واحدة بس، بقايمة عملاء جوه المحرك نفسه: yt-dlp بيجرّبهم
+        // بالترتيب لوحده. قبل كده كنا بنشغّل عملية بايثون جديدة لكل عميل
+        // (٤ عمليات)، وكل واحدة بتاكل ١-٣ ثواني في البداية لوحدها — وده كان
+        // السبب الحقيقي في إن الرابط بياخد وقت طويل، وبيزوّد طلبات يوتيوب.
+        val first = attemptWithDeadline(target, clientChain, probeTotalBudgetMs)
+        val elapsed = System.currentTimeMillis() - startedAt
+        // نتيجة ناقصة (قايمة جودات قصيرة) مش بتتكاش ومش بتقفل البحث: بنكمل
+        // على الافتراضي، وبنسيبها كاحتياطي لو الافتراضي فشل.
+        val partial = first?.takeIf { !richEnough(it) }
+        if (first != null && partial == null) {
+            probeTimings = "chain=" + elapsed + "ms"
+            lastProbeReport = "probe plan: " + probeTimings
+            val pair = first to clientChain
+            remember(target, pair)
+            return pair
         }
-        probeTimings = timings.toString().trim()
+        // المحرك فشل بالقايمة دي: محاولة تانية بالإعداد الافتراضي بتاعه.
+        val retryStart = System.currentTimeMillis()
+        val second = attemptWithDeadline(target, "", probeFallbackBudgetMs)
+        val retryElapsed = System.currentTimeMillis() - retryStart
+        probeTimings = "chain=" + elapsed + "ms(fail) default=" + retryElapsed + "ms"
         lastProbeReport = "probe plan: " + probeTimings
-        val best = partial
-        if (best != null) {
-            remember(target, best)
-            return best
+        if (second != null && richEnough(second)) {
+            val pair = second to ""
+            remember(target, pair)
+            return pair
         }
-        throw IllegalStateException(
-            if (attempted) {
-                "المحرك مش راضي يرجّع بيانات الفيديو. جرّب تاني بعد شوية."
-            } else {
-                "الفحص خد وقت أكتر من المسموح. جرّب تاني."
-            }
-        )
+        // مفيش نتيجة كاملة: بنستخدم أحسن اللي وصل، بس من غير ما نكاشه
+        // كأنه كامل.
+        val fallback = when {
+            second != null -> second to ""
+            partial != null -> partial to clientChain
+            else -> null
+        }
+        if (fallback != null) return fallback
+        throw IllegalStateException("المحرك مش راضي يرجّع بيانات الفيديو. جرّب تاني بعد شوية.")
     }
 
     /**
@@ -1004,13 +1135,23 @@ class YtdlpPlugin(
      */
     private fun attemptWithDeadline(target: String, client: String, budgetMs: Long): JSONObject? {
         val name = client.ifEmpty { "default" }
+        // المعرّف بنفسه للنداء وللقتل: Future.cancel بيقطع الثريد بس،
+        // والعملية بتفضل شغالة في الخلفية لحد ما تتقتل بالمعرّف ده.
+        val id = currentProbeId()
         val future = probePool.submit(
-            java.util.concurrent.Callable { dumpJson(target, client, attempts = 1) }
+            java.util.concurrent.Callable { dumpJson(target, client, attempts = 1, id = id) }
         )
         return try {
             future.get(budgetMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (timeout: java.util.concurrent.TimeoutException) {
             future.cancel(true)
+            // قتل حقيقي للعملية: من غير كده بايثون بيكمّل في الخلفية وياكل
+            // من الجهاز والبيانات.
+            try {
+                YoutubeDL.getInstance().destroyProcessById(id)
+            } catch (t: Throwable) {
+                lastProbeReport += "\nkill after timeout failed: " + (t.message ?: "")
+            }
             lastProbeReport += "\nclient " + name + " timeout after " + budgetMs + "ms"
             null
         } catch (error: java.util.concurrent.ExecutionException) {
@@ -1179,10 +1320,10 @@ class YtdlpPlugin(
                 if (code.isNullOrBlank() || seen.contains(code)) continue
                 val entry = bestCaptionEntry(source.optJSONArray(code))
                 val url = entry?.optString("url").orEmpty()
-                // ترجمة من غير لينك = مش متاحة فعلًا. مش بنعرضها عشان
-                // المستخدم مايختارش حاجة بتعمل لا حاجة. وبنعمل الفحص ده قبل
-                // ما نسجّل الكود، عشان نسخة تانية منه بلينك تلاقي مكانها.
-                if (url.isEmpty()) continue
+                // اللغة بتتعرض حتى لو مفيش لينك مباشر: التنزيل بقى المحرك
+                // بيعمله بـ--sub-langs، ومش محتاج اللينك بتاعنا. واللينك
+                // بيفضل للاحتياطي بس. (قبل كده كنا بنشيلها، وده اللي خلّى
+                // القايمة تطلع فاضية على عملاء بيرجّعوا hls_timedtext.)
                 // نفس اللغة موجودة مرفوعة ومتلقائية؟ المرفوعة هي اللي تتعرض.
                 if (automatic && uploadedLangs.contains(baseLang(code))) continue
                 if (!seen.add(code)) continue
@@ -1193,7 +1334,7 @@ class YtdlpPlugin(
                         "code" to code,
                         "name" to name,
                         "auto" to automatic,
-                        "url" to url,
+                        "url" to url.ifEmpty { null },
                     )
                 )
             }
@@ -1226,6 +1367,79 @@ class YtdlpPlugin(
         return pick("vtt") ?: pick("srt") ?: pick("json3") ?: entries.first()
     }
 
+    /**
+     * الترجمات لوحدها، بعد ما الفحص بيرجّع للواجهة.
+     *
+     * ليه استخراج تاني؟ لأن العميل اللي بيكسب الفحص (السرعة) مش دايمًا بيرجّع
+     * ترجمات، ومهما كان مين كسب، الترجمات لازم تتسأل من عميل بيعرف يرجّعها.
+     *
+     * والرد بيتبعت للواجهة دايمًا، ومعه `checked`:
+     * - عميل رد فعلًا (بقايمة فاضية أو مليانة) → checked=true، يعني «الإجابة
+     *   النهائية: مفيش ترجمة» لو القايمة فاضية.
+     * - كل العملاء فشلوا → checked=false، عشان الشيت مايقولش «مفيش ترجمة»
+     *   وهو مش عارف، ويقول «ماعرفتش أجيب الترجمات».
+     * والسطر ده بيتكتب في تقرير الفحص اللي بيتشاف في صفحة الأدمن.
+     */
+    private fun fetchCaptionsInBackground(probeUrl: String, finalUrl: String) {
+        // ثريد خام لكل فحص كان بيعني إن كل دوسة سريعة على نتيجة بتفتح ثريد
+        // بيشغّل بايثون ويعيش لحد ما ميزانيته تخلص. بقى مجمّع محدود،
+        // ونفس الفيديو مرة واحدة بس.
+        if (!captionJobs.add(finalUrl)) return
+        captionPool.execute {
+            try {
+                fetchCaptions(probeUrl, finalUrl)
+            } catch (t: Throwable) {
+                lastProbeReport += "\ncaption job failed: " + (t.message ?: "").take(400)
+            } finally {
+                captionJobs.remove(finalUrl)
+            }
+        }
+    }
+
+    private fun fetchCaptions(probeUrl: String, finalUrl: String) {
+        run {
+            val started = System.currentTimeMillis()
+            val plan = StringBuilder()
+            var answered = false
+            var tracks: List<Map<String, Any?>> = emptyList()
+            for (client in captionClientOrder) {
+                val left = captionTotalBudgetMs - (System.currentTimeMillis() - started)
+                if (left <= 0L) {
+                    plan.append("(budget out) ")
+                    break
+                }
+                val budget = minOf(captionClientBudgetMs, left)
+                val clientStarted = System.currentTimeMillis()
+                val root = attemptWithDeadline(finalUrl, client, budget)
+                val elapsed = System.currentTimeMillis() - clientStarted
+                if (root == null) {
+                    plan.append(client).append('=').append(elapsed).append("ms(fail) ")
+                    continue
+                }
+                // رد فيه JSON مش معناه إنه جاوب على سؤال الترجمات: لازم
+                // يكون فيه مفتاح ترجمات (فاضي أو مليان).
+                val spokeAboutCaptions = root.has("subtitles") || root.has("automatic_captions")
+                if (spokeAboutCaptions) answered = true
+                val found = subtitleTracksFrom(root)
+                plan.append(client).append('=').append(elapsed).append("ms:").append(found.size).append(' ')
+                tracks = found
+                if (found.isNotEmpty()) break
+            }
+            lastProbeReport += "\ncaptions: " + plan.toString().trim() +
+                " answered=" + answered + " tracks=" + tracks.size
+            mainHandler.post {
+                events?.success(
+                    mapOf(
+                        "type" to "subtitles",
+                        "url" to probeUrl,
+                        "subtitles" to tracks,
+                        "checked" to answered,
+                    )
+                )
+            }
+        }
+    }
+
     private fun probe(call: MethodCall, result: MethodChannel.Result) {
         val target = try {
             UrlValidator.check(call.argument<String>("url"))
@@ -1233,9 +1447,18 @@ class YtdlpPlugin(
             result.error("BAD_URL", error.message, null)
             return
         }
-        worker.execute {
+        // الفحص على مجمّع الفحص (اتنين) مش على العامل الواحد: فحص بطيء كان
+        // بيحبس كل الفحوص اللي بعده في الطابور، والمستخدم بيدوس على فيديو
+        // تاني ويستنى اللي قبله يخلص.
+        probePool.execute {
             try {
                 ensureInit()
+                // أحدث فحص بيكسب: فحص جديد بيلغي اللي قبله بدل ما اتنين
+                // يشتغلوا على نفس الجهاز ويقسموا الذاكرة.
+                startProbe()
+                // الترجمات بتبدأ مع الفحص مش بعده: لو الإجابة وصلت الأول،
+                // الشيت بيلاقيها جاهزة وقت ما يفتح.
+                fetchCaptionsInBackground(target, target)
                 val resolved = try {
                     resolveFast(target)
                 } catch (error: Throwable) {
@@ -1257,38 +1480,13 @@ class YtdlpPlugin(
                         }
                         return@execute
                     }
-                    // عميل الفيديو بيرجّع أحيانًا من غير ترجمات. لو القايمة
-                    // فاضية، بنسأل عميل الويب (اللي بيرجّعها) في الخلفية
-                    // وبنبعت الترجمات للواجهة وهي مفتوحة — وبنسأل دايمًا
-                    // حتى لو طلعت فاضية، عشان الشيت يعرف يفرّق بين «لسه
-                    // بندوّر» و«مفيش ترجمة» بدل ما يقول مفيش وهو مش متأكد.
+                    // عميل الفيديو بيرجّع أحيانًا من غير ترجمات. وخد بالك:
+                    // المفتاح `automatic_captions` بيبقى موجود فاضي في الرد
+                    // حتى لما العميل مايكونش شايف ترجمات أصلًا، فوجوده مش
+                    // دليل على حاجة. الحقيقة هي القايمة نفسها: لو فاضية،
+                    // لسه معندناش إجابة، والشيت بيستنى بدل ما يقول «مفيش».
                     val tracksFromWinner = subtitleTracksFrom(root)
-                    val captionsKnown = tracksFromWinner.isNotEmpty() || root.has("automatic_captions")
-                    if (tracksFromWinner.isEmpty()) {
-                        val captionTarget = finalUrl
-                        Thread {
-                            try {
-                                val captionRoot = dumpJson(captionTarget, "web", attempts = 1)
-                                val tracks = subtitleTracksFrom(captionRoot)
-                                // بنبعت الرد دايمًا، حتى لو فاضي: ده اللي
-                                // بيخلّي الشيت يقدر يقول «مفيش ترجمة» وهو
-                                // متأكد، مش وهو مستني.
-                                mainHandler.post {
-                                    events?.success(
-                                        mapOf(
-                                            "type" to "subtitles",
-                                            "url" to target,
-                                            "subtitles" to tracks,
-                                            "checked" to true,
-                                        )
-                                    )
-                                }
-                            } catch (error: Throwable) {
-                                lastProbeReport += "\ncaptions client failed: " +
-                                    (error.message ?: "").take(300)
-                            }
-                        }.start()
-                    }
+                    val captionsKnown = tracksFromWinner.isNotEmpty()
 
                     val limited = !richEnough(root)
                     val jsonFormats = root.optJSONArray("formats")?.length() ?: 0
@@ -1306,11 +1504,15 @@ class YtdlpPlugin(
                         "subtitles" to tracksFromWinner,
                         // false معناها «لسه بنسأل عميل تاني»: الشيت بيقول
                         // «بندوّر على ترجمة…» بدل «مفيش ترجمة».
-                        "captionsChecked" to (captionsKnown || tracksFromWinner.isNotEmpty()),
+                        "captionsChecked" to captionsKnown,
                     )
                 } else {
-                    @Suppress("DEPRECATION")
-                    val info = YoutubeDL.getInstance().getInfo(target)
+                    // getInfo القديم من غير مهلة: بيتنادى في ثريد لوحده
+                    // وبمهلة صريحة، وإلا كان بيقدر يعلّق الشيت للأبد بعد ما
+                    // المهلة الأصلية خلصت.
+                    val info = libraryInfoWithDeadline(target) ?: throw IllegalStateException(
+                        "الاستخراج أخد وقت أطول من المسموح. جرّب تاني بعد شوية."
+                    )
                     lastProbeReport = "probe fallback getInfo: formats=" + (info.formats?.size ?: 0)
                     payload = mapOf(
                         "title" to (info.title ?: "بدون عنوان"),
@@ -1322,7 +1524,11 @@ class YtdlpPlugin(
                         "limited" to ((info.formats?.size ?: 0) <= 3),
                         "client" to "library",
                         "subtitles" to emptyList<Map<String, Any?>>(),
+                        // مسار المكتبة هنا مابيرجّعش ترجمات: بنقول «لسه
+                        // مافيش إجابة» ونسأل عميل يعرف يرجّعها.
+                        "captionsChecked" to false,
                     )
+                    fetchCaptionsInBackground(target, target)
                 }
                 mainHandler.post { result.success(payload) }
             } catch (error: Throwable) {
@@ -1515,7 +1721,8 @@ class YtdlpPlugin(
         val staging = File(stagingRoot(), stagingKey)
         staging.mkdirs()
 
-        val jobId = UUID.randomUUID().toString()
+        // المعرّف متسمّى بالنوع: فحص قديم بيتلغي مايقدرش يلمس تنزيل شغّال.
+        val jobId = "dl_" + UUID.randomUUID().toString()
         result.success(jobId)
 
         // إشعار التقدّم محتاج صلاحية على أندرويد 13+، ومن غيرها التنزيل شغّال
@@ -1527,6 +1734,19 @@ class YtdlpPlugin(
         DownloadService.start(context, jobId)
 
         downloadPool.execute {
+            // إلغاء وصل قبل ما العملية تبدأ؟ مفيش محرك يتقتل، فبنقفلها هنا
+            // بدل ما التنزيل يكمل والمستخدم فاكر إنه اتلغى.
+            if (stoppedJobs[jobId] != null) {
+                stoppedJobs.remove(jobId)
+                activeJobs.remove(jobId)
+                DownloadService.forget(context, jobId)
+                if (activeJobs.isEmpty()) DownloadService.stop(context)
+                emit(mapOf("jobId" to jobId, "status" to "cancelled"))
+                return@execute
+            }
+            // أي استثناء بيطلع من اللامبدا دي (من غير ما يتمسك) بيقفل التطبيق
+            // كله: في أندرويد الاستثناء غير الملتقط في أي ثريد بيقتل العملية.
+            try {
             // لو الملف فضل في مجلد التنزيل المؤقت (نقل لـMediaStore فشل)،
             // مابنمسحش المجلد: مسحه معناه إن المستخدم يشوف «تم» والملف مش موجود.
             var keepStaging = false
@@ -1538,6 +1758,18 @@ class YtdlpPlugin(
             }
             try {
                 ensureInit()
+                // التحويلات: الفحص بيحل الرابط لآخره وبيحفظه. بنعيد الفحص
+                // هنا كمان، لأن إعادة المحاولة من السجل ممكن تبدأ من غير
+                // فحص جديد، وممنوع نطاق محجوب يعدي من باب التحويل.
+                val knownInfo = cached(target)?.first
+                val finalUrl = knownInfo?.optString("webpage_url").orEmpty()
+                if (finalUrl.isNotEmpty()) {
+                    if (BlockedSources.blockedDomain(finalUrl) != null) {
+                        throw IllegalStateException(BlockedSources.REFUSAL_MESSAGE)
+                    }
+                    val finalProblem = UrlValidator.problem(finalUrl)
+                    if (finalProblem != null) throw IllegalStateException(finalProblem)
+                }
                 note(environmentReport())
                 note("--- last probe ---")
                 note(lastProbeReport.ifEmpty { "(no probe in this session)" })
@@ -1566,6 +1798,9 @@ class YtdlpPlugin(
                 // بنقراها من نفس الخيارات اللي الواجهة بعتتها، عشان مايبقاش
                 // فيه عقد تاني بين Dart وKotlin.
                 val extraList = call.argument<List<Map<String, String>>>("extraOptions")
+                // المستخدم طالب ترجمة مع الفيديو؟ الفلاجز نفسها هي الدليل.
+                val subtitleRequested = (extraList ?: emptyList())
+                    .any { it["key"] == "--write-subs" }
                 // الستريم المختار جواه صوت خلاص؟ ساعتها مفيش دمج خالص.
                 val formatHasAudio = call.argument<Boolean>("hasAudio") == true
 
@@ -1864,11 +2099,43 @@ class YtdlpPlugin(
                     }
                 }
 
+                // إلغاء وصل بعد ما المحرك خلص وقبل النشر؟ ممنوع الملف
+                // ينشر ويتبعت «تم» بعد ما المستخدم لغى.
+                stoppedJobs[jobId]?.let { reason ->
+                    stoppedJobs.remove(jobId)
+                    activeJobs.remove(jobId)
+                    DownloadService.forget(context, jobId)
+                    if (activeJobs.isEmpty()) DownloadService.stop(context)
+                    emit(mapOf("jobId" to jobId, "status" to reason))
+                    return@execute
+                }
                 // ننقل اللي نزل للمكان العام، ونرجّع مساره النهائي.
                 val publishFrom = if (mediaFiles(single).isNotEmpty()) single else staging
 
                 // الترجمة: مفيش أي فحص قبل التنزيل، فالفيديو بينزل على طول.
                 // بعد ما ينزل، لو مطلوب ترجمة ومفيش ملف ترجمة منشور، بنعمل
+                // الترجمة جوّه الفيديو: دمج بنسخ مباشر على الملف اللي في
+                // مساحة التطبيق، قبل النشر. لو فشل، الفيديو بيفضل زي ما هو
+                // والترجمة بتتنشر كملف جنبه — مش بنضيّع الفيديو عشان ترجمة.
+                val embedWanted = call.argument<Boolean>("embedSubtitle") == true
+                var subtitleEmbedded = false
+                if (embedWanted && subtitleRequested && !prepareOnly) {
+                    val videoFile = mediaFiles(publishFrom).firstOrNull()
+                    val subFile = stagedFiles(publishFrom)
+                        .firstOrNull { isSubtitleFile(it) && it.length() > 0L }
+                    if (videoFile == null || subFile == null) {
+                        note("embed: no video or no subtitle file to mux")
+                    } else {
+                        val muxed = muxSubtitleInto(videoFile, subFile)
+                        if (muxed != null) {
+                            subtitleEmbedded = true
+                            note("embed: subtitle muxed into " + muxed.name)
+                        } else {
+                            note("embed: mux failed, publishing the sidecar instead")
+                        }
+                    }
+                }
+
                 val published = mutableListOf<String>()
                 if (prepareOnly) {
                     mediaFiles(publishFrom).forEach { file -> published.add(file.absolutePath) }
@@ -1884,6 +2151,42 @@ class YtdlpPlugin(
                 note("staged before publish: " + stagedFiles(publishFrom).joinToString { it.name })
                 note("published: " + published.joinToString(", "))
 
+                // الترجمة: المحرك هو اللي نزّل ملفها مع الفيديو (--write-subs)،
+                // فبنلاقي الملف اللي كتبه وننشره جنب الفيديو، وبنقول للواجهة
+                // بالظبط إيه اللي حصل: اتنشر، ولا المحرك ماكتبش ملف، ولا اتنزل
+                // ومامشيش. مفيش تخمين هنا.
+                var subtitlePath: String? = null
+                var subtitleOutcome = "none"
+                var subtitleMessage: String? = null
+                if (subtitleRequested && !prepareOnly && !subtitleEmbedded) {
+                    val subFile = (stagedFiles(publishFrom) + stagedFiles(staging))
+                        .firstOrNull { isSubtitleFile(it) && it.length() > 0L }
+                    if (subFile == null) {
+                        subtitleOutcome = "none"
+                        note("subtitle: the engine wrote no subtitle file")
+                    } else {
+                        note("subtitle file: " + subFile.absolutePath + " bytes=" + subFile.length())
+                        try {
+                            val moved = MediaStoreSaver.publishText(context, subFile, "text/vtt")
+                            if (moved != null && moved.isNotEmpty()) {
+                                subtitlePath = moved
+                                subtitleOutcome = "published"
+                            } else {
+                                subtitleOutcome = "move_failed"
+                                subtitleMessage = "الملف مش موجود بعد النشر."
+                            }
+                        } catch (t: Throwable) {
+                            subtitleOutcome = "move_failed"
+                            subtitleMessage = t.message?.take(400)
+                        }
+                    }
+                    lastStage = "subtitle " + subtitleOutcome
+                    // الملف اللي مامشيش لازم يفضل في المجلد المؤقت عشان يتحرك
+                    // بعدين، فمابنمسحش المجلد في الحالة دي.
+                    if (subtitleOutcome == "move_failed") keepStaging = true
+                }
+                note("subtitle outcome: " + subtitleOutcome)
+
                 emit(
                     mapOf(
                         "jobId" to jobId,
@@ -1891,6 +2194,10 @@ class YtdlpPlugin(
                         "percent" to 100.0,
                         "files" to published,
                         "lowerQuality" to singleOnly,
+                        "subtitlePath" to subtitlePath,
+                        "subtitleOutcome" to subtitleOutcome,
+                        "subtitleEmbedded" to subtitleEmbedded,
+                        "subtitleMessage" to subtitleMessage,
                     )
                 )
             } catch (error: Throwable) {
@@ -1953,6 +2260,19 @@ class YtdlpPlugin(
                         // ملفات مؤقتة، مش مشكلة لو فضلت.
                     }
                 }
+            }
+            } catch (t: Throwable) {
+                // شبكة أمان أخيرة: بنكتب الانهيار في الملف بدل ما التطبيق يقفل،
+                // وبنقول للواجهة إن العملية فشلت.
+                lastErrorText = t.message?.take(8000) ?: ""
+                CrashLog.record(context, "download", t)
+                emit(
+                    mapOf(
+                        "jobId" to jobId,
+                        "status" to "error",
+                        "message" to uiMessage(t),
+                    )
+                )
             }
         }
     }
@@ -2206,11 +2526,40 @@ class YtdlpPlugin(
             return
         }
         stoppedJobs[jobId] = "cancelled"
-        try {
-            YoutubeDL.getInstance().destroyProcessById(jobId)
-            result.success(null)
-        } catch (error: Throwable) {
-            result.error("CANCEL_FAILED", error.message, null)
+        lastStage = "cancel requested"
+        // الرد بيرجع على طول، وقتل العملية بيتعمل على ثريد تاني.
+        //
+        // السبب: المكتبة جوّه destroyProcessById بتشغّل أوامر شل
+        // (destroyChildProcesses: pstree | grep | xargs kill) وبتستنى عليها
+        // بـwaitFor. النداء ده كان جاي من الثريد الرئيسي، والانتظار على
+        // الثريد الرئيسي بيجمّد الشاشة أو بيعمل ANR — ونفس الوقت أي استثناء
+        // بيطلع منه بيقفل التطبيق كله.
+        result.success(null)
+        killJob(jobId)
+    }
+
+    /// قتل العملية برّه الثريد الرئيسي، مع إعادة قصيرة لو العملية لسه
+    /// ماتسجّلتش. أول نجاح بيوقف المحاولات، ومابيتكتبش فوقه فشل بعديه.
+    private fun killJob(jobId: String) {
+        probePool.execute {
+            var cancelled = false
+            for (attempt in 0 until 5) {
+                try {
+                    if (YoutubeDL.getInstance().destroyProcessById(jobId)) {
+                        cancelled = true
+                        break
+                    }
+                } catch (error: Throwable) {
+                    lastErrorText = "cancel failed: " + (error.message ?: "")
+                }
+                try {
+                    Thread.sleep(400L * (attempt + 1))
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+            if (!cancelled) lastErrorText = "cancel: the engine had no live process for " + jobId
         }
     }
 
@@ -2218,14 +2567,19 @@ class YtdlpPlugin(
     /// يتعلّم «ملغي» مش «فشل»، والخدمة الأمامية تقفل صح.
     private fun cancelFromNotification(jobId: String) {
         stoppedJobs[jobId] = "cancelled"
-        try {
-            YoutubeDL.getInstance().destroyProcessById(jobId)
-        } catch (t: Throwable) {
-            // العملية خلصت قبل كده.
-        }
+        lastStage = "cancel requested (notification)"
+        // نفس مسار الإلغاء من التطبيق بالظبط، بنفس إعادة المحاولة.
+        killJob(jobId)
     }
 
     private fun emit(payload: Map<String, Any?>) {
-        mainHandler.post { events?.success(payload) }
+        mainHandler.post {
+            try {
+                events?.success(payload)
+            } catch (t: Throwable) {
+                // القناة اتقفلت (التطبيق اتقفل أو الواجهة اتشالت): مفيش حد
+                // بيسمع، وده مش سبب يوقّع التطبيق.
+            }
+        }
     }
 }

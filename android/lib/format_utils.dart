@@ -66,7 +66,10 @@ String? downloadedQualityLine({
   return 'نزل بجودة $first';
 }
 
-/// اسم ملف الترجمة اللي بيتحط جنب الفيديو: `<اسم الفيديو>.<اللغة>.vtt`.
+/// اسم ملف الترجمة اللي بيتحط جنب الفيديو: `<اسم الفيديو>.<اللغة>.srt`.
+///
+/// srt مش vtt: مشغّلات أندرويد بتلاقي srt جنب الفيديو وتحمّله لوحدها،
+/// وبتتجاهل vtt في أغلب الأجهزة.
 ///
 /// الاسم بيتنضّف من أي حرف يقدر يخرج الملف بره المجلد، واللغة بتتنضّف لنفس
 /// السبب. الاسم الطويل بيتقصّ عشان المسار الكامل يفضل معقول.
@@ -79,5 +82,5 @@ String subtitleFileName(String title, String code) {
       ? 'safi'
       : (cleaned.length > 80 ? cleaned.substring(0, 80).trim() : cleaned);
   final lang = code.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]'), '');
-  return lang.isEmpty ? '$stem.vtt' : '$stem.$lang.vtt';
+  return lang.isEmpty ? '$stem.srt' : '$stem.$lang.srt';
 }

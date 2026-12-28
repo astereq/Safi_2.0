@@ -56,18 +56,21 @@ class MediaCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                Center(
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: const Color(0x73000000),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: const Color(0x59FFFFFF)),
+                // علامة التشغيل بتظهر بس لما يكون فيه فعل وراها. زرار مايعملش
+                // حاجة أسوأ من مفيش زرار.
+                if (onPlay != null)
+                  Center(
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: const Color(0x73000000),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0x59FFFFFF)),
+                      ),
+                      child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 26),
                     ),
-                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 26),
                   ),
-                ),
                 if (media.durationSeconds > 0)
                   Positioned(
                     left: 10,

@@ -1,0 +1,239 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+/// لغة ترجمة راجعة من خدمة النص.
+class TranscriptLanguage {
+  const TranscriptLanguage({required this.code, required this.label, required this.auto});
+
+  final String code;
+  final String label;
+  final bool auto;
+}
+
+enum TranscriptStatus {
+  /// الخدمة ردت بقايمة لغات.
+  ok,
+
+  /// الخدمة ردت 200 بقايمة فاضية: الفيديو فعلًا مالوش ترجمة.
+  empty,
+
+  /// الخدمة فشلت (شبكة، مهلة، 5xx، رد مش مفهوم).
+  failed,
+}
+
+class TranscriptLanguages {
+  const TranscriptLanguages({
+    required this.status,
+    this.languages = const <TranscriptLanguage>[],
+    this.message,
+  });
+
+  final TranscriptStatus status;
+  final List<TranscriptLanguage> languages;
+
+  /// سبب الفشل بكلام قصير يتعرض للمستخدم.
+  final String? message;
+}
+
+class TranscriptFile {
+  const TranscriptFile({required this.status, this.vtt, this.message});
+
+  final TranscriptStatus status;
+  final String? vtt;
+  final String? message;
+}
+
+class TranscriptHttpResponse {
+  const TranscriptHttpResponse(this.statusCode, this.body);
+
+  final int statusCode;
+  final String body;
+}
+
+typedef TranscriptFetcher = Future<TranscriptHttpResponse> Function(Uri uri);
+
+/// خدمة نص خارجية مجانية بلا مفتاح: بتدي قايمة لغات الفيديو وملف vtt.
+///
+/// دي أول طريقة للترجمة، والمحرك وراها كاحتياطي. الخدمة مش بتاعتنا وبتقع
+/// أحيانًا (502)، فكل فشل هنا بيرجع حالة مفهومة بدل ما يرمي استثناء أو
+/// يعلّق الشيت.
+class TranscriptApi {
+  TranscriptApi({TranscriptFetcher? fetcher, this.timeout = const Duration(seconds: 8)})
+      : _fetch = fetcher ?? _httpFetch;
+
+  final TranscriptFetcher _fetch;
+  final Duration timeout;
+
+  static const String base = 'https://youtubetextconverter.com/api/public/v1/transcript';
+
+  static Future<TranscriptHttpResponse> _httpFetch(Uri uri) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    // Future.timeout مابيقطعش الطلب: بيبطّل يستنى بس. فبنقفل الكلاينت بنفسنا
+    // عند المهلة، والاتصال بيتقطع فعلًا.
+    void abort() => client.close(force: true);
+    try {
+      final request = await client.getUrl(uri).timeout(
+            const Duration(seconds: 8),
+            onTimeout: () {
+              abort();
+              throw TimeoutException('connection');
+            },
+          );
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json, text/vtt, */*');
+      final response = await request.close().timeout(
+            const Duration(seconds: 8),
+            onTimeout: () {
+              abort();
+              throw TimeoutException('headers');
+            },
+          );
+      final body = await response.transform(utf8.decoder).join().timeout(
+            const Duration(seconds: 10),
+            onTimeout: () {
+              abort();
+              throw TimeoutException('body');
+            },
+          );
+      return TranscriptHttpResponse(response.statusCode, body);
+    } finally {
+      abort();
+    }
+  }
+
+  Uri _uri(String url, {String format = 'json', String? lang}) =>
+      Uri.parse(base).replace(queryParameters: <String, String>{
+        'url': url,
+        if (lang != null && lang.isNotEmpty) 'lang': lang,
+        'format': format,
+      });
+
+  /// قايمة اللغات اللي الفيديو عنده فعلًا.
+  Future<TranscriptLanguages> languages(String url) async {
+    if (url.trim().isEmpty) {
+      return const TranscriptLanguages(
+        status: TranscriptStatus.failed,
+        message: 'مفيش رابط للفيديو.',
+      );
+    }
+    try {
+      final response = await _fetch(_uri(url)).timeout(timeout);
+      if (response.statusCode != 200) {
+        return TranscriptLanguages(
+          status: TranscriptStatus.failed,
+          message: 'ردت ${response.statusCode}.',
+        );
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) {
+        return const TranscriptLanguages(
+          status: TranscriptStatus.failed,
+          message: 'الرد مش مفهوم.',
+        );
+      }
+      // الخدمة بترجّع خطأها جوّه رد 200 كمان (زي CRAWL_HTTP_502).
+      final error = _errorOf(decoded);
+      if (error != null) {
+        return TranscriptLanguages(status: TranscriptStatus.failed, message: error);
+      }
+      final list = decoded['availableLanguages'];
+      final out = <TranscriptLanguage>[];
+      if (list is List) {
+        for (final item in list) {
+          if (item is! Map) continue;
+          final code = (item['languageCode'] ?? '').toString();
+          if (code.isEmpty) continue;
+          final label = _cleanLabel((item['label'] ?? code).toString());
+          out.add(TranscriptLanguage(code: code, label: label, auto: item['auto'] == true));
+        }
+      }
+      if (out.isEmpty) return const TranscriptLanguages(status: TranscriptStatus.empty);
+      return TranscriptLanguages(status: TranscriptStatus.ok, languages: out);
+    } on TimeoutException {
+      return const TranscriptLanguages(
+        status: TranscriptStatus.failed,
+        message: 'ماردتش في الوقت.',
+      );
+    } catch (_) {
+      return const TranscriptLanguages(
+        status: TranscriptStatus.failed,
+        message: 'مش عارف أوصلها.',
+      );
+    }
+  }
+
+  /// ملف الترجمة نفسه، بصيغة vtt.
+  ///
+  /// الترجمة التلقائية كودها زي en-auto، والخدمة بترجّع ملف فاضي لو
+  /// اتبعتلها كده، فبنعيد مرة واحدة بالكود الأساسي (en).
+  Future<TranscriptFile> vtt(String url, {String? lang}) async {
+    if (url.trim().isEmpty) {
+      return const TranscriptFile(status: TranscriptStatus.failed, message: 'مفيش رابط للفيديو.');
+    }
+    final first = await _vttOnce(url, lang);
+    final code = (lang ?? '').toLowerCase();
+    if (first.status == TranscriptStatus.ok) return first;
+    if (code.contains('-auto')) {
+      final base = code.split('-').first;
+      if (base.isNotEmpty) {
+        final retry = await _vttOnce(url, base);
+        if (retry.status == TranscriptStatus.ok) return retry;
+        return retry;
+      }
+    }
+    return first;
+  }
+
+  Future<TranscriptFile> _vttOnce(String url, String? lang) async {
+    try {
+      final response = await _fetch(_uri(url, format: 'vtt', lang: lang)).timeout(timeout);
+      if (response.statusCode != 200) {
+        return TranscriptFile(status: TranscriptStatus.failed, message: 'ردت ${response.statusCode}.');
+      }
+      final body = response.body;
+      // رد JSON معناه خطأ من الخدمة، مش ترجمة.
+      final error = _errorOfJson(body);
+      if (error != null) {
+        return TranscriptFile(status: TranscriptStatus.failed, message: error);
+      }
+      // الملف لازم يكون فيه سطر توقيت حقيقي، وإلا ده مش ترجمة.
+      if (body.trim().isEmpty || !body.contains('-->')) {
+        return const TranscriptFile(status: TranscriptStatus.failed, message: 'الملف فاضي.');
+      }
+      return TranscriptFile(status: TranscriptStatus.ok, vtt: body);
+    } on TimeoutException {
+      return const TranscriptFile(status: TranscriptStatus.failed, message: 'ماردتش في الوقت.');
+    } catch (_) {
+      return const TranscriptFile(status: TranscriptStatus.failed, message: 'مش عارف أوصلها.');
+    }
+  }
+
+  /// كود الخطأ من رد JSON، أو null لو الرد مش خطأ.
+  static String? _errorOfJson(String body) {
+    final trimmed = body.trimLeft();
+    if (!trimmed.startsWith('{')) return null;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map) return _errorOf(decoded);
+    } catch (_) {
+      // مش JSON.
+    }
+    return null;
+  }
+
+  static String? _errorOf(Map decoded) {
+    final error = decoded['error'];
+    if (error is String && error.trim().isNotEmpty) return error.trim();
+    return null;
+  }
+
+  /// اسم اللغة من الخدمة بييجي فيه «(auto)» في آخره، والواجهة بتضيف «تلقائي»
+  /// بنفسها، فبنشيلها عشان ماتتكررش.
+  static String _cleanLabel(String label) {
+    var text = label.trim();
+    for (final suffix in <String>['(auto)', '(Auto)', '(automatic)']) {
+      if (text.endsWith(suffix)) text = text.substring(0, text.length - suffix.length).trim();
+    }
+    return text;
+  }
+}

@@ -57,30 +57,27 @@ void main() {
     expect(started, ['a', 'b']);
   });
 
-  test('حد ٥ بيبدأ خمسة على طول والسادس يستنى', () {
-    final queue = manager(limit: 5);
+  test('حد ٢ بيبدأ اتنين على طول والتالت يستنى', () {
+    // السقف بقى اتنين: كل تنزيل فيه بايثون وffmpeg، وأكتر من كده بيقتل
+    // التطبيق على جهاز متوسط.
+    final queue = manager(limit: 2);
     final items = [
       _item('a'),
       _item('b'),
       _item('c'),
-      _item('d'),
-      _item('e'),
-      _item('f'),
     ];
     queue.pump(items);
-    expect(started, ['a', 'b', 'c', 'd', 'e']);
-    expect(items[5].phase, DownloadPhase.queued);
+    expect(started, ['a', 'b']);
+    expect(items[2].phase, DownloadPhase.queued);
   });
 
-  test('الحد بيتحصر بين ١ و٥', () {
+  test('الحد بيتحصر بين ١ و٢', () {
     final queue = manager(limit: 9);
-    expect(queue.limit, 5);
+    expect(queue.limit, 2);
     queue.limit = 0;
     expect(queue.limit, 1);
-    queue.limit = 4;
-    expect(queue.limit, 4);
-    queue.limit = 5;
-    expect(queue.limit, 5);
+    queue.limit = 2;
+    expect(queue.limit, 2);
   });
 
   test('المتوقف مؤقتًا مابيتحسبش شغّال ومابيتحركش لوحده', () {

@@ -160,4 +160,36 @@ void main() {
     expect(find.textContaining('شاهد دلوقتي'), findsOneWidget);
     expect(calls.where((call) => call.method == 'download'), isEmpty);
   });
+
+  testWidgets('الشيت بيفتح على الهوية قبل ما الجودات توصل', (tester) async {
+    final pending = Completer<Object?>();
+    mock((call) async {
+      if (call.method == 'search') return _searchPayload();
+      if (call.method == 'probe') return pending.future;
+      return null;
+    });
+
+    await _open(tester);
+    await _search(tester);
+    await tester.tap(find.byIcon(Icons.download_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // الشيت مفتوح والعنوان باين، والفحص لسه شغّال.
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+    expect(find.textContaining('طريقة عمل القهوة'), findsWidgets);
+
+    // وهو لسه بيجهّز: مفيش صفوف ولا زرار تنزيل، فمستحيل يبدأ بجودة مش موجودة.
+    expect(find.textContaining('360p'), findsNothing);
+    expect(find.textContaining('تنزيل ·'), findsNothing);
+
+    pending.complete(_probePayload());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.textContaining('شاهد دلوقتي'), findsOneWidget);
+    // وبعد ما وصلت الجودات: الزرار بقى شغّال وباسم جودة حقيقية.
+    expect(find.textContaining('تنزيل ·'), findsOneWidget);
+  });
+
 }

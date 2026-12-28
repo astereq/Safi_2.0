@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:safi_app/models/models.dart';
 import 'package:safi_app/services/subtitles.dart';
+import 'package:safi_app/services/transcript_api.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
 import 'package:safi_app/widgets/format_sheet.dart';
 
@@ -29,6 +30,8 @@ Future<void> _openSheet(
   WidgetTester tester,
   MediaInfo media, {
   ValueNotifier<MediaInfo?>? notifier,
+  String? videoUrl,
+  TranscriptApi? transcriptApi,
 }) async {
   // شاشة طويلة: الشيت كله ظاهر في الاختبار من غير سكرول، والخط في الاختبار
   // مش خط التطبيق فالصفوف أطول.
@@ -49,7 +52,9 @@ Future<void> _openSheet(
                   folder: 'Safi',
                   folders: SaveFolders.fallback,
                   mediaNotifier: notifier,
-                  onStart: (option, extras, subtitle) {},
+                  videoUrl: videoUrl,
+                  transcriptApi: transcriptApi,
+                  onStart: (option, extras, subtitle, {embedSubtitle = false}) {},
                 ),
                 child: const Text('افتح'),
               ),
@@ -154,7 +159,9 @@ void main() {
     expect(find.text('الإنجليزية · تلقائي'), findsOneWidget);
   });
 
-  testWidgets('ترجمة من غير لينك مش بتتعرض أصلًا', (tester) async {
+  testWidgets('لغة من غير لينك مباشر بتفضل في القايمة', (tester) async {
+    // اللينك بقى للاحتياطي بس: التنزيل بيعمله المحرك بـ--sub-langs، فشيل
+    // اللغة لمجرد إن لينكها مش قابل للتحميل كان بيفضي القايمة كلها.
     await _openSheet(
       tester,
       _media(const <SubtitleTrack>[
@@ -166,8 +173,9 @@ void main() {
     await _answer(tester);
 
     expect(find.text('الفرنسية'), findsOneWidget);
-    expect(find.textContaining('العربية'), findsNothing);
-    expect(find.textContaining('الإنجليزية'), findsNothing);
+    expect(find.text('العربية · تلقائي'), findsOneWidget);
+    expect(find.text('الإنجليزية · تلقائي'), findsOneWidget);
+    expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
   });
 
   testWidgets('فيديو من غير ترجمة أصلًا: بيقول كده بصراحة ومفيش لغات', (tester) async {
@@ -184,13 +192,13 @@ void main() {
 
     expect(find.text('استنى شوية… بندوّر على ترجمة ولا لا'), findsOneWidget);
     expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
-    expect(find.text('ماعرفتش أجيب الترجمات دلوقتي. اقفل الشيت وافتحه تاني.'), findsNothing);
+    expect(find.text('ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.'), findsNothing);
 
     // وبعد المهلة البلوك بيقفل والشيت بيقول الحقيقة بدل ما يفضل بيدور للأبد.
     await tester.pump(const Duration(seconds: 26));
     await tester.pumpAndSettle();
     expect(find.text('استنى شوية… بندوّر على ترجمة ولا لا'), findsNothing);
-    expect(find.text('ماعرفتش أجيب الترجمات دلوقتي. اقفل الشيت وافتحه تاني.'), findsOneWidget);
+    expect(find.text('ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.'), findsOneWidget);
     await _close(tester);
   });
 
@@ -248,4 +256,75 @@ void main() {
     expect(find.text('كل اللغات (160)'), findsNothing);
     expect(find.text('Language 157 · تلقائي'), findsOneWidget);
   });
+
+  group('خدمة الترجمة أول طريقة', () {
+    TranscriptApi api(Future<TranscriptHttpResponse> Function(Uri) fetch) =>
+        TranscriptApi(fetcher: fetch, timeout: const Duration(milliseconds: 50));
+
+    testWidgets('اللغات اللي بترجعها الخدمة هي اللي بتتعرض', (tester) async {
+      await _openSheet(
+        tester,
+        _media(const <SubtitleTrack>[], checked: false),
+        videoUrl: 'https://youtu.be/erjMgola4fQ',
+        transcriptApi: api((uri) async => const TranscriptHttpResponse(
+              200,
+              '{"availableLanguages":[{"languageCode":"en","label":"English","auto":false},'
+              '{"languageCode":"en-orig","label":"English (auto-generated)","auto":true}]}',
+            )),
+      );
+      await _answer(tester, settle: false);
+      await tester.pumpAndSettle();
+
+      expect(find.text('الإنجليزية'), findsOneWidget);
+      expect(find.text('الإنجليزية · تلقائي'), findsOneWidget);
+      expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('٢٠٠ بقايمة فاضية: بتقول مفيش ترجمة', (tester) async {
+      await _openSheet(
+        tester,
+        _media(const <SubtitleTrack>[], checked: false),
+        videoUrl: 'https://youtu.be/x',
+        transcriptApi: api((uri) async => const TranscriptHttpResponse(200, '{"availableLanguages":[]}')),
+      );
+      await _answer(tester, settle: false);
+      await tester.pumpAndSettle();
+      expect(find.text('مفيش ترجمة في الفيديو ده.'), findsOneWidget);
+      await _close(tester);
+    });
+
+    testWidgets('٥٠٢ + المحرك رجّع لغات: بنعرض لغات المحرك', (tester) async {
+      await _openSheet(
+        tester,
+        _media(const <SubtitleTrack>[
+          SubtitleTrack(code: 'ar', name: 'Arabic', url: 'https://example.com/ar.vtt'),
+        ]),
+        videoUrl: 'https://youtu.be/x',
+        transcriptApi: api((uri) async => const TranscriptHttpResponse(502, 'bad gateway')),
+      );
+      await _answer(tester, settle: false);
+      await tester.pumpAndSettle();
+      expect(find.text('العربية'), findsOneWidget);
+      expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('الخدمة فشلت والمحرك مالوش ترجمة: السطر بيقول السبب', (tester) async {
+      await _openSheet(
+        tester,
+        _media(const <SubtitleTrack>[]),
+        videoUrl: 'https://youtu.be/x',
+        transcriptApi: api((uri) async => const TranscriptHttpResponse(502, 'bad gateway')),
+      );
+      await _answer(tester, settle: false);
+      await tester.pumpAndSettle();
+      // جملة مفهومة، مش كود الخدمة. الكود بيتسجل في تقرير الأدمن.
+      expect(find.text('ماعرفتش أجيب ترجمة للفيديو ده دلوقتي. جرّب تاني بعد شوية.'), findsOneWidget);
+      expect(find.textContaining('502'), findsNothing);
+      expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
+      await _close(tester);
+    });
+  });
+
 }

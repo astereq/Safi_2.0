@@ -140,17 +140,17 @@ class SettingsScreen extends StatelessWidget {
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
               ),
             ),
-            for (final value in [1, 2, 3, 4, 5])
+            // اتنين بالكتير: كل تنزيل فيه بايثون وffmpeg، وأكتر من كده على
+            // جهاز متوسط بيخلّي النظام يقتل التطبيق (ذاكرة).
+            for (final value in [1, 2])
               ListTile(
                 title: Text('$value', style: const TextStyle(fontSize: 13)),
                 // الشرح بس عند الطرفين، عشان القائمة ماتبقاش تكرار.
                 subtitle: value == 1
                     ? const Text('واحد ورا التاني',
                         style: TextStyle(fontSize: 10.5, color: SafiColors.muted))
-                    : value == 5
-                        ? const Text('أقصى سرعة، وبياخد من الشبكة أكتر',
-                            style: TextStyle(fontSize: 10.5, color: SafiColors.muted))
-                        : null,
+                    : const Text('اتنين في نفس الوقت، وأسرع',
+                        style: TextStyle(fontSize: 10.5, color: SafiColors.muted)),
                 trailing: value == concurrency
                     ? const Icon(Icons.check, size: 18, color: SafiColors.gold)
                     : null,

@@ -43,6 +43,7 @@ class HomeScreen extends StatelessWidget {
     required this.searching,
     required this.searchResults,
     this.searchQuery = '',
+    this.mediaUrl,
     required this.onPickResult,
     required this.onDownloadResult,
     required this.onLoadMore,
@@ -63,8 +64,12 @@ class HomeScreen extends StatelessWidget {
   final String? error;
   final ValueChanged<String> onUrlChanged;
   final ValueChanged<String> onFetch;
-  final void Function(FormatOption option, List<DownloadOption> extras, SubtitleTrack? subtitle)
-      onStartDownload;
+  final void Function(
+    FormatOption option,
+    List<DownloadOption> extras,
+    SubtitleTrack? subtitle, {
+    bool embedSubtitle,
+  }) onStartDownload;
   final String folder;
   final SaveFolders folders;
   final VoidCallback onFolderTap;
@@ -84,6 +89,9 @@ class HomeScreen extends StatelessWidget {
   final FocusNode? searchFocus;
   final bool searching;
   final List<SearchResult> searchResults;
+
+  /// رابط الفيديو المعروض في الكارت: خدمة الترجمة محتاجاه.
+  final String? mediaUrl;
 
   /// آخر كلمة بحث. بتفرّق بين «لسه مابحثناش» و«بحثنا ومفيش نتايج».
   final String searchQuery;
@@ -228,9 +236,12 @@ class HomeScreen extends StatelessWidget {
             if (media != null)
               MediaCard(
                 media: media!,
+                // علامة التشغيل في الكارت لازم تروح لمسار التشغيل فعلًا.
+                onPlay: onPlayMedia,
                 onChooseQuality: () => showFormatSheet(
                   context: context,
                   media: media!,
+                  videoUrl: mediaUrl,
                   folder: folder,
                   folders: folders,
                   onStart: onStartDownload,

@@ -171,6 +171,8 @@ class YtdlpService {
     /// وبيرجع مساره بدل ما يتنشر في الجاليري.
     bool prepareOnly = false,
     List<DownloadOption> extras = const <DownloadOption>[],
+    /// الترجمة تتحط جوّه الفيديو بعد التنزيل (mov_text/MKV) بدل ملف جنبه.
+    bool embedSubtitle = false,
   }) async {
     if (_demo) return 'demo-${DateTime.now().millisecondsSinceEpoch}';
     try {
@@ -188,6 +190,7 @@ class YtdlpService {
         'stagingKey': stagingKey,
         'resume': resume,
         'prepareOnly': prepareOnly,
+        'embedSubtitle': embedSubtitle,
         'extraOptions': extras.map((option) => option.toJson()).toList(),
       });
       return jobId ?? 'job-unknown';
@@ -466,12 +469,19 @@ class YtdlpService {
 
   /// ترجمة اتكتبت في مساحة التطبيق: بتتنشر جنب الفيديو في Movies/Safi.
   /// بترجّع المسار اللي اتحفظ بيه، أو null لو ماقدرتش.
-  Future<String?> publishSubtitle({required String path, String mime = 'text/vtt'}) async {
+  Future<String?> publishSubtitle({
+    required String path,
+    String mime = 'application/x-subrip',
+    /// اسم ملف الفيديو المحفوظ فعلًا: الترجمة بتاخد نفس الاسم عشان أي
+    /// مشغّل يلاقيها، حتى لو MediaStore غيّر اسم الفيديو (« (1)» مثلًا).
+    String? videoName,
+  }) async {
     if (_demo) return null;
     try {
       return await _channel.invokeMethod<String>('publishSubtitle', <String, dynamic>{
         'path': path,
         'mime': mime,
+        if (videoName != null) 'videoName': videoName,
       });
     } catch (_) {
       return null;

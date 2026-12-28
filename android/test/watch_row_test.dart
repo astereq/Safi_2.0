@@ -56,7 +56,7 @@ Future<void> _open(WidgetTester tester, MediaInfo media) async {
               media: media,
               folder: 'Movies/Safi',
               folders: SaveFolders.fallback,
-              onStart: (option, extras, subtitle) {},
+              onStart: (option, extras, subtitle, {embedSubtitle = false}) {},
             ),
             child: const Text('open'),
           ),
