@@ -116,6 +116,9 @@ MediaInfo mergeFormatsEvent(MediaInfo media, Map<String, dynamic> event) {
     isDemo: media.isDemo,
     limited: event['limited'] == true,
     subtitles: incoming ?? media.subtitles,
+    // حالة «إحنا متأكدين من قايمة الترجمات» بتفضل زي ما هي: حدث جودات
+    // عادي ماينفعش يخلي فيديو يبان كأنه اتأكد إنه مفيهوش ترجمة.
+    captionsChecked: media.captionsChecked || (incoming?.isNotEmpty ?? false),
   );
 }
 
@@ -148,6 +151,9 @@ class DownloadItem {
     this.subtitle,
     this.subtitlePath,
     this.subtitleTracks = const <SubtitleTrack>[],
+    this.videoId,
+    this.embedSubtitle = false,
+    this.subtitleEmbedded = false,
   });
 
   String id;
@@ -162,6 +168,16 @@ class DownloadItem {
 
   /// بيانات كافية لإعادة المحاولة بعد ما التطبيق يتقفل ويتفتح.
   final String? url;
+
+  /// معرّف يوتيوب (١١ حرف): بيفضل مع العنصر عشان الترجمة تقدر تجيب رابط
+  /// جديد لو الرابط المحفوظ انتهى (403/410) وهو في الطابور.
+  final String? videoId;
+
+  /// الترجمة تتحط جوّه الفيديو (mov_text/MKV) بدل ملف جنبه.
+  final bool embedSubtitle;
+
+  /// الترجمة اتحطت جوّه الفيديو فعلًا.
+  bool subtitleEmbedded;
   final String? formatId;
   final int? height;
   final FormatKind? kind;
@@ -259,6 +275,13 @@ class DownloadItem {
         'subtitleName': subtitle?.name,
         'subtitleAuto': subtitle?.auto,
         'subtitleUrl': subtitle?.url,
+        // الترجمة المطلوبة واللغة الأصلية لازم يفضلوا محفوظين: الطابور
+        // بيعيد المحاولة بعد إعادة التشغيل، والرابط المحفوظ بيكون انتهى.
+        'subtitleTranslateTo': subtitle?.translateTo,
+        'subtitleTranslatable': subtitle?.translatable,
+        'subtitleEmbedded': subtitleEmbedded,
+        'videoId': videoId,
+        'embedSubtitle': embedSubtitle,
         'subtitlePath': subtitlePath,
         'subtitleTracks': subtitleTracks
             .map((track) => <String, dynamic>{
@@ -266,6 +289,8 @@ class DownloadItem {
                   'name': track.name,
                   'auto': track.auto,
                   'url': track.url,
+                  'translatable': track.translatable,
+                  'translateTo': track.translateTo,
                 })
             .toList(),
       };
@@ -294,6 +319,11 @@ class DownloadItem {
       name: json['subtitleName'] is String ? json['subtitleName'] as String : code,
       auto: json['subtitleAuto'] == true,
       url: url is String && url.isNotEmpty ? url : null,
+      translatable: json['subtitleTranslatable'] == true,
+      translateTo: json['subtitleTranslateTo'] is String &&
+              (json['subtitleTranslateTo'] as String).isNotEmpty
+          ? json['subtitleTranslateTo'] as String
+          : null,
     );
   }
 
@@ -331,6 +361,9 @@ class DownloadItem {
       isAudio: json['isAudio'] == true,
       expectedBytes: json['expectedBytes'] is num ? (json['expectedBytes'] as num).toInt() : null,
       subtitle: _subtitleFromJson(json),
+      videoId: json['videoId'] is String ? json['videoId'] as String : null,
+      embedSubtitle: json['embedSubtitle'] == true,
+      subtitleEmbedded: json['subtitleEmbedded'] == true,
       subtitlePath: json['subtitlePath'] is String ? json['subtitlePath'] as String : null,
       subtitleTracks: _tracksFromJson(json),
       stagingKey: json['stagingKey'] is String ? json['stagingKey'] as String : null,
@@ -540,7 +573,7 @@ class AppSettings {
       clipboardDetection:
           revision < AppSettings.currentRevision ? defaults.clipboardDetection : storedClipboard,
       concurrency: json['concurrency'] is num
-          ? (json['concurrency'] as num).toInt().clamp(1, 5)
+          ? (json['concurrency'] as num).toInt().clamp(1, 2)
           : defaults.concurrency,
       revision: AppSettings.currentRevision,
     );

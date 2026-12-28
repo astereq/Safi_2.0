@@ -91,26 +91,7 @@ jobs:
         # The build number is the run number, so every APK that leaves CI has a
         # higher versionCode than the one before it. The in-app update check
         # compares against this number.
-        run: |
-          set -o pipefail
-          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} 2>&1 | tee /tmp/apk-build.log
-
-      # The primary build has continue-on-error, so a failure there is invisible
-      # from the runs API. This step makes it readable: the last part of the
-      # build output is pushed to the ci-log branch, and an annotation points at
-      # it, so the real error is a file to read instead of a guess.
-      - name: Keep the build log when the APK build fails
-        if: steps.full.outcome == 'failure'
-        run: |
-          set -uo pipefail
-          mkdir -p .ci-out
-          tail -c 300000 /tmp/apk-build.log > .ci-out/ci-last-failure.txt 2>/dev/null || true
-          echo "::error title=Release APK build failed::the log is on the ci-log branch as ci-last-failure.txt"
-          git config user.name "safi-ci"
-          git config user.email "ci@localhost"
-          git add -f .ci-out/ci-last-failure.txt
-          git commit -m "ci: failed APK build for ${GITHUB_SHA}" || true
-          git push -f origin HEAD:ci-log || echo "::warning::could not push the ci-log branch"
+        run: flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }}
 
       # If the download engine does not compile, he still gets an installable
       # APK: the two engine dependencies are commented out, the plugin is
@@ -121,8 +102,8 @@ jobs:
           set -euo pipefail
           echo "::warning title=UI-only APK::the build with the download engine failed; rebuilding without it so an installable APK still exists"
           mkdir -p .ci
-          mv app/src/main/kotlin/com/safi/safi_app/YtdlpPlugin.kt .ci/YtdlpPlugin.kt.disabled
-          cat > app/src/main/kotlin/com/safi/safi_app/YtdlpPlugin.kt <<'KOTLIN'
+          mv android/app/src/main/kotlin/com/safi/safi_app/YtdlpPlugin.kt .ci/YtdlpPlugin.kt.disabled
+          cat > android/app/src/main/kotlin/com/safi/safi_app/YtdlpPlugin.kt <<'KOTLIN'
           package com.safi.safi_app
 
           import android.content.Context
@@ -162,7 +143,7 @@ jobs:
           KOTLIN
           python3 - <<'PY'
           from pathlib import Path
-          p = Path('app/build.gradle.kts')
+          p = Path('android/app/build.gradle.kts')
           s = p.read_text()
           for dep in ('library', 'ffmpeg'):
               line = '    implementation("io.github.junkfood02.youtubedl-android:%s:0.18.1")' % dep
@@ -171,7 +152,7 @@ jobs:
           print('engine dependencies disabled')
           PY
           flutter clean
-          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} 2>&1 | tee /tmp/apk-build-fallback.log
+          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }}
 
       - name: Record which APK this run produced
         id: mode

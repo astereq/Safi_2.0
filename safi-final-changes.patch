@@ -1,0 +1,19 @@
+--- /tmp/pre-round3-YtdlpPlugin.kt	2026-12-28 08:47:22.380524152 +0200
++++ android/app/src/main/kotlin/com/safi/safi_app/YtdlpPlugin.kt	2026-12-28 08:47:24.562484015 +0200
+@@ -265,9 +265,14 @@
+         // بتحاول تاني. لو الملف التنفيذي مش موجود، بنمسح المجلد ونفكّه من جديد.
+         val packages = File(File(context.noBackupFilesDir, "youtubedl-android"), "packages")
+         val ffmpegDir = File(packages, "ffmpeg")
+-        val binDir = File(ffmpegDir, "usr/bin")
++        // أرشيف المكتبة (libffmpeg.zip.so في الـAAR) بيفك `usr/lib` بس — مفيش
++        // `usr/bin` خالص. الفحص القديم كان بيدوّر على usr/bin، فكان بيفشل كل
++        // مرة، وبنمسح ٧٥ ميجا ونفكّهم من جديد مع كل تشغيل للتطبيق.
++        // العلامة الصح هي مكتبة فك الترميز نفسها.
++        val libDir = File(ffmpegDir, "usr/lib")
+         val hasBinary = try {
+-            binDir.list()?.any { it.startsWith("ffmpeg") } == true
++            libDir.list()?.any { it.startsWith("libavcodec.so") } == true ||
++                File(ffmpegDir, "usr/bin").list()?.any { it.startsWith("ffmpeg") } == true
+         } catch (t: Throwable) {
+             false
+         }

@@ -28,6 +28,29 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // أي انهيار غير ملتقط بيتكتب في ملف نصي، عشان يتبعت زي ما هو بدل
+        // ما نخمّن سببه.
+        CrashLog.install(applicationContext)
+        // قناة سجل الانهيار: الواجهة بتقرا منه، وبتكتب فيه أخطاء Dart.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "safi/crash",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "read" -> result.success(CrashLog.read(this))
+                "write" -> {
+                    val source = call.argument<String>("source") ?: "dart"
+                    val text = call.argument<String>("text") ?: ""
+                    CrashLog.write(this, "source: " + source + "\n" + text)
+                    result.success(null)
+                }
+                "clear" -> {
+                    CrashLog.clear(this)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
         // جسر التنزيل الوحيد: قناة أوامر وقناة أحداث للتقدّم.
         YtdlpPlugin(this, flutterEngine.dartExecutor.binaryMessenger).register()
         // قناة تحديث التطبيق: تنزيل الـAPK في خدمة أمامية بتقدّم حقيقي.

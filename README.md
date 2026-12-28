@@ -57,3 +57,40 @@ flutter build apk --release
   [`LICENSE`](LICENSE).
 
 The Arabic quick-start for both paths is in [`run-safi-ar.md`](run-safi-ar.md).
+
+
+## Build, test, install
+
+Toolchain: Flutter 3.50.x (Dart 3.x), JDK 17, Android SDK 36 with build-tools, Node 20 for the
+desktop app. The Android build needs no NDK (the engine ships prebuilt `.so` files).
+
+Android:
+```
+cd android
+flutter pub get
+flutter analyze --no-fatal-infos     # must exit 0 with no warnings
+flutter test                         # full suite
+flutter build apk --release --target-platform android-arm64 --build-number=<n>
+```
+The APK is produced at `android/build/app/outputs/flutter-apk/app-release.apk`. CI re-signs it with
+the release keystore and verifies the certificate fingerprint (`build.yml`).
+
+Desktop:
+```
+cd desktop
+npm install
+npm test            # url-validator tests
+npm run dist        # NSIS installer + portable exe
+```
+
+Install on a phone: enable "install unknown apps" for the browser/file manager, open the APK, and
+install over the existing copy. The applicationId is unchanged and the versionCode is higher, so it
+installs as an update without uninstalling and without losing data — provided the signing
+certificate matches the installed build (CI signs with the same release key every time).
+
+## Licensing status
+
+The repository carries the GPLv3 text in `LICENSE`. The Android app links `youtubedl-android`
+(GPL-3.0) and a GPLv3 FFmpeg build (x264/x265 enabled), so a distributed APK carries GPLv3
+obligations. A third-party NOTICE and an in-app licences screen are still to be added; the licensing
+decision is the owner's. See `SAFI_LICENSE_STATUS.md`.

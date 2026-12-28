@@ -109,5 +109,45 @@ void main() {
       expect(merged.subtitles.single.code, 'ar');
       expect(merged.subtitles.single.auto, isTrue);
     });
+
+    test('حدث جودات مابيغيّرش «إحنا متأكدين من الترجمات»', () {
+      // الفيديو لسه مش متأكدين من ترجماته: حدث جودات عادي ممنوع يخلّي
+      // الشيت يقول «مفيش ترجمة في الفيديو ده» على العميا.
+      final unknown = MediaInfo(
+        title: 'x',
+        uploader: 'y',
+        source: 'youtube',
+        durationSeconds: 10,
+        captionsChecked: false,
+      );
+      final merged = mergeFormatsEvent(unknown, <String, dynamic>{
+        'formats': <dynamic>[
+          <String, dynamic>{'id': 'b', 'label': '1080p', 'sub': '', 'kind': 'video', 'height': 1080},
+        ],
+      });
+      expect(merged.captionsChecked, isFalse);
+      expect(merged.subtitles, isEmpty);
+
+      // وفيديو متأكد إن مفيهوش ترجمة بيفضل متأكد.
+      final checked = MediaInfo(
+        title: 'x',
+        uploader: 'y',
+        source: 'youtube',
+        durationSeconds: 10,
+        captionsChecked: true,
+      );
+      expect(
+        mergeFormatsEvent(checked, <String, dynamic>{'formats': <dynamic>[]}).captionsChecked,
+        isTrue,
+      );
+
+      // وحدث بيرجّع ترجمات: الحالة بتبقى «متأكدين» لأن القايمة وصلت.
+      final withTracks = mergeFormatsEvent(unknown, <String, dynamic>{
+        'subtitles': <dynamic>[
+          <String, dynamic>{'code': 'ar', 'name': 'العربية'},
+        ],
+      });
+      expect(withTracks.captionsChecked, isTrue);
+    });
   });
 }

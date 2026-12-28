@@ -2,16 +2,71 @@ import 'dart:convert';
 
 /// ترجمة واحدة موجودة للفيديو، من نفس استخراج المحرك اللي جاب الجودات.
 class SubtitleTrack {
-  const SubtitleTrack({required this.code, required this.name, this.auto = false, this.url});
+  const SubtitleTrack({
+    required this.code,
+    required this.name,
+    this.auto = false,
+    this.url,
+    this.translatable = false,
+    this.translateTo,
+  });
 
   final String code;
   final String name;
   final bool auto;
   final String? url;
 
+  /// يوتيوب بيقول إن اللغة دي ينفع تترجم منها. من غير العلم ده مابنطلبش
+  /// ترجمة، لأن الطلب بيرجع فاضي أو خطأ.
+  final bool translatable;
+
+  /// لغة الترجمة المطلوبة (tlang)، لو المستخدم اختار يترجم.
+  final String? translateTo;
+
+  /// مفتاح التمييز: نفس اللغة مترجمة ولا لأ.
+  String get id => translateTo == null || translateTo!.isEmpty ? code : '$code>$translateTo';
+
   String get label {
     final base = subtitleLanguageName(code, name);
+    final translated = translateTo;
+    if (translated != null && translated.isNotEmpty) {
+      return '${subtitleLanguageName(translated, translated)} (مترجمة)';
+    }
     return auto ? '$base · تلقائي' : base;
+  }
+
+  /// نفس اللغة، مترجمة للغة تانية. بترجّع null لو اللغة مش قابلة للترجمة.
+  SubtitleTrack? translatedTo(String language) {
+    if (!translatable || language.trim().isEmpty) return null;
+    return SubtitleTrack(
+      code: code,
+      name: name,
+      auto: auto,
+      url: url,
+      translatable: translatable,
+      translateTo: language,
+    );
+  }
+
+  /// رابط الترجمة بصيغة محددة، ومترجم لو اتطلب.
+  ///
+  /// بيتقفل بـUri.replace مش بجمع نصوص: روابط يوتيوب فيها توقيع ومصادقة،
+  /// وأي جمع نصي بيلخبطهم.
+  String? urlFor({String fmt = 'srv3', String? language}) {
+    final raw = url;
+    if (raw == null || raw.trim().isEmpty) return null;
+    final base = Uri.tryParse(raw.trim());
+    if (base == null) return null;
+    final query = <String, String>{...base.queryParameters};
+    query['fmt'] = fmt;
+    final target = language ?? translateTo;
+    if (target != null && target.isNotEmpty) {
+      if (!translatable) return null;
+      query['tlang'] = target;
+    } else {
+      query.remove('tlang');
+    }
+    return base.replace(queryParameters: query).toString();
   }
 
   factory SubtitleTrack.fromMap(Map<String, dynamic> map) => SubtitleTrack(
@@ -19,21 +74,43 @@ class SubtitleTrack {
         name: (map['name'] ?? map['code'] ?? '').toString(),
         auto: map['auto'] == true,
         url: (map['url'] as String?)?.isEmpty == true ? null : map['url'] as String?,
+        translatable: map['translatable'] == true,
+        translateTo: (map['translateTo'] as String?)?.isEmpty == true
+            ? null
+            : map['translateTo'] as String?,
       );
 }
 
 /// اللغات اللي الفيديو عنده فعلًا:
-/// * من غير لينك = مش متاحة أصلًا، فمش بتتعرض.
+/// * اللغة بتفضل موجودة حتى لو مفيش لينك مباشر: المحرك هو اللي بينزّل ملف
+///   الترجمة بـ--sub-langs، واللينك للاحتياطي بس.
 /// * نفس اللغة مرفوعة ومتلقائية = المرفوعة بس (مفيش لغة مرتين).
 List<SubtitleTrack> usableSubtitleTracks(List<SubtitleTrack> all) {
   final out = <SubtitleTrack>[];
   final langs = <String>{};
   for (final track in all) {
-    if ((track.url ?? '').isEmpty) continue;
     final base = track.code.toLowerCase().split(RegExp(r'[-_]')).first;
     if (track.auto && langs.contains(base)) continue;
     if (!langs.add(base)) continue;
     out.add(track);
+  }
+  return out;
+}
+
+/// اللغات المعروضة: كل لغة الفيديو عنده، ومعاها نسخة مترجمة للعربية لو
+/// يوتيوب قال إن اللغة دي ينفع تترجم.
+///
+/// الترجمة بتتنزّل بـtlang من نفس رابط اللغة الأصلية، فمفيش ملف زيادة ولا
+/// طلب زيادة: نفس النداء بعلم إضافي.
+List<SubtitleTrack> withArabicTranslations(List<SubtitleTrack> tracks, {String language = 'ar'}) {
+  final out = <SubtitleTrack>[];
+  final hasArabic = tracks.any((track) => track.code.toLowerCase().startsWith(language));
+  for (final track in tracks) {
+    out.add(track);
+    if (hasArabic) continue;
+    if (track.code.toLowerCase().startsWith(language)) continue;
+    final translated = track.translatedTo(language);
+    if (translated != null) out.add(translated);
   }
   return out;
 }
@@ -127,10 +204,51 @@ List<Cue> parseVtt(String raw) {
   return cues;
 }
 
-String _clean(String line) => line
-    .replaceAll(RegExp(r'<[^>]*>'), '')
-    .replaceAll(RegExp(r'\{[^}]*\}'), '')
-    .trim();
+/// تنظيف سطر ترجمة: كيانات HTML، ووسوم التنسيق، ووسوم توقيت الكلمة
+/// (`<00:00:00.000>` و`<c>`)، وأقواس الأنماط.
+///
+/// ترجمة يوتيوب التلقائية بترجّع النص مليان بالحاجات دي، ولو سابناها
+/// المشغّل بيقراها كنص عادي ويطلع كلام غريب على الشاشة.
+String _clean(String line) {
+  var text = line;
+  // كيانات HTML: &amp; &lt; &#39; &#x27; ...
+  text = text.replaceAllMapped(
+    RegExp(r'&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);'),
+    (match) => _entity(match.group(1) ?? ''),
+  );
+  // وسوم التوقيت والتنسيق: <00:00:00.000>، </c>، <c.colorE5E5E5>، <i>.
+  text = text.replaceAll(RegExp(r'<[^>]*>'), '');
+  // أقواس أنماط ASS/VTT: {\an8}.
+  text = text.replaceAll(RegExp(r'\{[^}]*\}'), '');
+  return text.replaceAll('\u00a0', ' ').trim();
+}
+
+String _entity(String name) {
+  const named = <String, String>{
+    'amp': '&',
+    'lt': '<',
+    'gt': '>',
+    'quot': '"',
+    'apos': "'",
+    'nbsp': ' ',
+    'lrm': '',
+    'rlm': '',
+    'zwnj': '',
+    'zwj': '',
+  };
+  final lower = name.toLowerCase();
+  final known = named[lower];
+  if (known != null) return known;
+  if (lower.startsWith('#x')) {
+    final code = int.tryParse(lower.substring(2), radix: 16);
+    return code == null ? '' : String.fromCharCode(code);
+  }
+  if (lower.startsWith('#')) {
+    final code = int.tryParse(lower.substring(1));
+    return code == null ? '' : String.fromCharCode(code);
+  }
+  return '';
+}
 
 Duration? _time(String raw) {
   final match = RegExp(r'^(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})$').firstMatch(raw);
@@ -147,8 +265,45 @@ Duration? _time(String raw) {
 /// بتقرأ الشكلين، وأي شكل تاني بترجّع قايمة فاضية بدل ما ترمي.
 List<Cue> parseCues(String raw) {
   final text = raw.trimLeft();
-  if (text.startsWith('{')) return parseJson3(text);
-  return parseVtt(text);
+  if (text.startsWith('{')) return normalizeCues(parseJson3(text));
+  return normalizeCues(parseVtt(text));
+}
+
+/// ترتيب وتنضيف التوقيتات.
+///
+/// ترجمة يوتيوب التلقائية فيها سطور بتتقاطع (سطر بيبدأ قبل ما اللي قبله
+/// يخلص)، ودي بتلخبط أي مشغّل وبتخلي ترجمة الأفلام (mov_text) ترفض الملف.
+/// فبنرتّب، وبنقصّ نهاية السطر اللي قبله عند بداية الجديد، وبنشيل التكرار.
+List<Cue> normalizeCues(List<Cue> cues) {
+  final sorted = <Cue>[...cues.where((cue) => cue.text.trim().isNotEmpty)];
+  sorted.sort((a, b) => a.start.compareTo(b.start));
+  final out = <Cue>[];
+  for (final cue in sorted) {
+    if (out.isEmpty) {
+      out.add(cue);
+      continue;
+    }
+    final previous = out.last;
+    if (cue.text == previous.text && cue.start <= previous.end) {
+      // نفس الكلام متكرر ومتقاطع: بنمدّ السطر الأول بدل ما نحط نسخة.
+      out[out.length - 1] = Cue(
+        start: previous.start,
+        end: cue.end > previous.end ? cue.end : previous.end,
+        text: previous.text,
+      );
+      continue;
+    }
+    if (cue.start < previous.end) {
+      final trimmed = Cue(start: previous.start, end: cue.start, text: previous.text);
+      if (trimmed.end - trimmed.start >= const Duration(milliseconds: 120)) {
+        out[out.length - 1] = trimmed;
+      } else {
+        out.removeLast();
+      }
+    }
+    out.add(cue);
+  }
+  return out;
 }
 
 /// صيغة json3 من يوتيوب: كل حدث ليه `tStartMs` و`dDurationMs` وكلام في
@@ -201,6 +356,32 @@ String cuesToVtt(List<Cue> cues) {
       ..write('\n\n');
   }
   return buffer.toString();
+}
+
+/// نفس الترجمة بصيغة SRT: المشغّلات على أندرويد بتقرا `.srt` جنب الفيديو
+/// تلقائيًا، وبتتجاهل `.vtt` في أغلب الأجهزة.
+String cuesToSrt(List<Cue> cues) {
+  final buffer = StringBuffer();
+  var index = 1;
+  for (final cue in cues) {
+    buffer
+      ..write(index++)
+      ..write('\n')
+      ..write(_srtStamp(cue.start))
+      ..write(' --> ')
+      ..write(_srtStamp(cue.end))
+      ..write('\n')
+      ..write(cue.text)
+      ..write('\n\n');
+  }
+  return buffer.toString();
+}
+
+String _srtStamp(Duration value) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  String three(int n) => n.toString().padLeft(3, '0');
+  return '${two(value.inHours)}:${two(value.inMinutes % 60)}:${two(value.inSeconds % 60)}'
+      ',${three(value.inMilliseconds % 1000)}';
 }
 
 String _stamp(Duration value) {

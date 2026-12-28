@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
+import '../services/crash_log.dart';
 import '../services/storage_service.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
@@ -39,6 +40,8 @@ class _AdminScreenState extends State<AdminScreen> {
 
   Diagnostics? _diagnostics;
   List<DiagRecord> _history = const <DiagRecord>[];
+  /// آخر انهيار مكتوب في ملف على الجهاز (فاضي = مفيش انهيار).
+  String _crash = '';
   bool _loading = true;
   bool _exporting = false;
 
@@ -60,10 +63,12 @@ class _AdminScreenState extends State<AdminScreen> {
     }
     final diagnostics = await _service.diagnostics();
     final history = widget.historyOverride ?? await _storage.loadDiag();
+    final crash = await CrashLog.read();
     if (!mounted) return;
     setState(() {
       _diagnostics = diagnostics;
       _history = history;
+      _crash = crash;
       _loading = false;
     });
   }
@@ -87,6 +92,7 @@ class _AdminScreenState extends State<AdminScreen> {
       buffer.writeln('last selector: ${d.lastSelector}');
       buffer.writeln('last error: ${d.lastError}');
       buffer.writeln('probe timings: ${d.probeTimings.isEmpty ? '(no probe yet)' : d.probeTimings}');
+      buffer.writeln('last crash: ${_crash.isEmpty ? '(none)' : _crash}');
       if (d.report.isNotEmpty) {
         buffer.writeln('--- environment ---');
         buffer.writeln(d.report);
@@ -192,6 +198,32 @@ class _AdminScreenState extends State<AdminScreen> {
                 if ((_diagnostics?.lastError.isNotEmpty ?? false)) ...[
                   const SizedBox(height: 10),
                   _mono(_diagnostics!.lastError),
+                ],
+                const SizedBox(height: 12),
+                _card(
+                  title: 'آخر انهيار',
+                  children: [
+                    if (_crash.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6),
+                        child: Text(
+                          'مفيش انهيار مسجّل على الجهاز.',
+                          style: TextStyle(fontSize: 11.5, color: SafiColors.muted),
+                        ),
+                      )
+                    else
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6),
+                        child: Text(
+                          'ده نص الملف اللي بيتكتب تلقائي لما التطبيق يقفل من غير سبب واضح. انسخه وابعته.',
+                          style: TextStyle(fontSize: 11.5, color: SafiColors.muted),
+                        ),
+                      ),
+                  ],
+                ),
+                if (_crash.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  _mono(_crash),
                 ],
                 const SizedBox(height: 12),
                 _card(

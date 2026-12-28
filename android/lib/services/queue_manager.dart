@@ -9,9 +9,10 @@ class QueueManager {
   QueueManager({required this.onStart, int limit = 1})
       : _limit = limit.clamp(minLimit, maxLimit);
 
-  /// أقل وأكتر عدد تنزيلات في نفس الوقت.
+  /// أقل وأكتر عدد تنزيلات في نفس الوقت. اتنين هي سقف المحرك نفسه
+  /// (`MAX_PARALLEL_DOWNLOADS` في YtdlpPlugin): كل تنزيل فيه بايثون وffmpeg.
   static const int minLimit = 1;
-  static const int maxLimit = 5;
+  static const int maxLimit = 2;
 
   /// بيتنادى لما عنصر يبقى دوره، بعد ما حالته تتحول لـ`running`.
   final void Function(DownloadItem item) onStart;

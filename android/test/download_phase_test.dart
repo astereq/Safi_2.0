@@ -101,8 +101,9 @@ void main() {
 
   test('إعدادات الطابور بتتحفظ وبتتقري، والقيمة الغريبة بترجع لواحد', () {
     expect(const AppSettings().concurrency, 1);
-    expect(AppSettings.fromJson(const AppSettings(concurrency: 5).toJson()).concurrency, 5);
-    expect(AppSettings.fromJson(<String, dynamic>{'concurrency': 9}).concurrency, 5);
+    // اتنين بالكتير: التنزيلات المتوازية محدودة عشان الذاكرة.
+    expect(AppSettings.fromJson(const AppSettings(concurrency: 5).toJson()).concurrency, 2);
+    expect(AppSettings.fromJson(<String, dynamic>{'concurrency': 9}).concurrency, 2);
     expect(AppSettings.fromJson(<String, dynamic>{'concurrency': 0}).concurrency, 1);
     expect(AppSettings.fromJson(<String, dynamic>{}).concurrency, 1);
   });

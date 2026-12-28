@@ -21,15 +21,19 @@ import 'services/app_launcher.dart';
 import 'services/browser_policy.dart';
 import 'services/search_window.dart';
 import 'services/browser_sites.dart';
+import 'services/download_options.dart';
 import 'services/error_mapper.dart';
+import 'services/innertube.dart';
 import 'services/queue_manager.dart';
 import 'services/share_service.dart';
 import 'services/storage_service.dart';
 import 'services/subtitles.dart';
+import 'services/transcript_api.dart';
 import 'services/update_route.dart';
 import 'services/update_service.dart';
 import 'widgets/preparing_overlay.dart';
 import 'widgets/update_prompt.dart';
+import 'widgets/waiting_overlay.dart';
 import 'services/watch_prepare.dart';
 import 'services/url_validator.dart';
 import 'services/ytdlp_service.dart';
@@ -70,6 +74,15 @@ class RootShell extends StatefulWidget {
 
 class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   final YtdlpService _service = YtdlpService();
+  /// خدمة الترجمة: أول طريقة للترجمة، والمحرك وراها.
+  final TranscriptApi _transcriptApi = TranscriptApi();
+  /// InnerTube: بحث وهوية وقايمة ترجمات من غير بايثون. لو فشل، المحرك هو
+  /// اللي بيكمّل زي ما كان.
+  final InnerTube _innerTube = InnerTube();
+  /// توكن الصفحة التانية في البحث (لو البحث جه من InnerTube).
+  String? _searchContinuation;
+  /// رقم البحث الحالي: أي رد لبحث أقدم بيتجاهل.
+  int _searchGeneration = 0;
   final StorageService _storage = StorageService();
   final ShareService _share = ShareService();
 
@@ -423,62 +436,174 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         audioQuality: item.audioQuality,
       );
 
-  /// بعد ما التنزيل يخلص: لو المستخدم اختار ترجمة، بنجيب ملفها من نفس
-  /// الاستخراج اللي جاب الجودات، ونحطه جنب الفيديو في Movies/Safi.
+  /// نتيجة الترجمة بعد ما الفيديو يخلص.
   ///
-  /// مفيش أي نداء للمحرك هنا: الرابط هو رابط الترجمة اللي رجع مع الفيديو.
-  Future<void> _saveSubtitleSidecar(DownloadItem item) async {
+  /// الترتيب: جوّه الفيديو (لو المستخدم اختار كده والدمج نجح) → ملف المحرك →
+  /// رابط الترجمة اللي جه مع الرد (InnerTube أو المحرك) → خدمة الترجمة
+  /// الخارجية. وكل فشل بيتقال للمستخدم بجملة واحدة مفهومة، والتفاصيل
+  /// التقنية بتتسجل في تقرير الأدمن.
+  Future<void> _finishSubtitle(DownloadItem item, Map<String, dynamic> event) async {
     final track = item.subtitle;
-    final url = track?.url;
-    if (track == null) return;
-    if (item.subtitlePath != null) return;
-    // أي فشل هنا بيبان للمستخدم. فيديو بيتحفظ من غير الترجمة اللي طلبها
-    // وهو فاكر إنها معاه أسوأ من رسالة صريحة.
-    void failed() {
-      if (!mounted) return;
-      _snack('الترجمة ماجاتش مع الفيديو. الفيديو اتحفظ عادي، وتقدر تجيب الترجمة من زرار «ترجمة» في القايمة.');
-    }
+    if (track == null || item.subtitlePath != null || item.subtitleEmbedded) return;
 
-    if (url == null || url.isEmpty) {
-      failed();
+    // ٠) اتحطت جوّه الفيديو في نفس التنزيل: خلصنا.
+    if (event['subtitleEmbedded'] == true) {
+      if (!mounted) return;
+      setState(() {
+        item.subtitleEmbedded = true;
+        item.subtitlePath = item.savedPath;
+      });
+      _persistHistory();
       return;
     }
+
+    final enginePath = event['subtitlePath'] as String?;
+    final outcome = event['subtitleOutcome'] as String? ?? 'none';
+
+    // ١) المحرك: هو اللي نزّل الفيديو، فملف الترجمة اللي كتبه جنبه هو
+    // الأول — أسرع ومش محتاج شبكة تانية.
+    if (enginePath != null && enginePath.isNotEmpty) {
+      if (!mounted) return;
+      setState(() => item.subtitlePath = enginePath);
+      _persistHistory();
+      return;
+    }
+    if (outcome == 'move_failed') {
+      if (mounted) _snack('الترجمة اتنزلت بس ماقدرتش أحطها جنب الفيديو.');
+      return;
+    }
+
+    // ٢) رابط الترجمة اللي جه مع الرد نفسه: أسرع وأدق من أي خدمة تانية.
+    // لو الرابط انتهى (403/410/فاضي) بنجيب واحد جديد من الفحص مرة واحدة.
+    if (await _saveSubtitleSidecar(item, quiet: true)) return;
+    if (!mounted) return;
+
+    // ٣) خدمة الترجمة الخارجية آخر احتياطي.
+    final fetched = await _transcriptApi.vtt(item.url ?? _lastUrl, lang: track.code);
+    if (fetched.status == TranscriptStatus.ok && fetched.vtt != null) {
+      final saved = await _writeSubtitleCues(item, parseCues(fetched.vtt!), track);
+      if (saved || !mounted) return;
+      _snack('الترجمة اتنزلت بس ماقدرتش أحطها جنب الفيديو.');
+      return;
+    }
+
+    // ٤) ولا ده ولا ده: جملة مفهومة للمستخدم.
+    if (!mounted) return;
+    _snack('الترجمة ماجاتش مع الفيديو. الفيديو اتحفظ عادي، وتقدر تجيبها من زرار «ترجمة» في القايمة.');
+  }
+
+  /// بيكتب الترجمة جنب الفيديو بصيغة srt. بيرجّع true لو اتحفظ.
+  Future<bool> _writeSubtitleCues(DownloadItem item, List<Cue> cues, SubtitleTrack track) async {
+    if (cues.isEmpty) return false;
+    // اسم فريد لكل عملية: تنزيلين لنفس العنوان في نفس الوقت كانوا بيكتبوا
+    // على نفس الملف المؤقت.
+    final unique = '${DateTime.now().microsecondsSinceEpoch}-${item.id}';
+    final temp = File('${Directory.systemTemp.path}/$unique-${subtitleFileName(item.title, track.code)}');
+    try {
+      await temp.writeAsString(cuesToSrt(cues), flush: true);
+      final saved = await _service.publishSubtitle(
+        path: temp.path,
+        videoName: _videoStem(item),
+      );
+      if (!mounted) return false;
+      if (saved == null || saved.isEmpty) return false;
+      setState(() => item.subtitlePath = saved);
+      _persistHistory();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      try {
+        if (temp.existsSync()) temp.deleteSync();
+      } catch (_) {
+        // ملف مؤقت، مش مشكلة.
+      }
+    }
+  }
+
+  /// اسم ملف الفيديو من غير امتداده: الترجمة بتاخده عشان المشغّل يلاقيها
+  /// حتى لو MediaStore غيّر اسم الفيديو.
+  String? _videoStem(DownloadItem item) {
+    final path = item.savedPath;
+    if (path == null || path.isEmpty) return null;
+    final name = path.split(RegExp(r'[\\/]')).last;
+    final dot = name.lastIndexOf('.');
+    return dot > 0 ? name.substring(0, dot) : name;
+  }
+
+  /// رابط ترجمة جديد لنفس اللغة من الفحص: بيتنادى مرة واحدة لما الرابط
+  /// المحفوظ يرفض (403/410/جسم فاضي).
+  Future<SubtitleTrack?> _freshSubtitleTrack(DownloadItem item) async {
+    final id = item.videoId ?? youtubeVideoId(item.url ?? _lastUrl);
+    if (id == null) return null;
+    final player = await _innerTube.player(id);
+    if (player == null) return null;
+    final wanted = item.subtitle;
+    if (wanted == null) return null;
+    for (final track in player.subtitles) {
+      if (track.code == wanted.code && track.auto == wanted.auto) {
+        return track.translatedTo(wanted.translateTo ?? '') ?? track;
+      }
+    }
+    return null;
+  }
+
+  /// بيجيب نصوص الترجمة من رابطها. بيرجّع null لو أي حاجة مش مظبوطة:
+  /// رد مش 200، أو جسم فاضي (يوتيوب بيرد 200 بجسم فاضي لما الرابط ينتهي)،
+  /// أو نص مش مفهوم.
+  Future<List<Cue>?> _fetchSubtitleCues(String url) async {
     final client = HttpClient();
     try {
       final request = await client.getUrl(Uri.parse(url));
-      final response = await request.close();
-      if (response.statusCode != 200) {
-        failed();
-        return;
+      request.headers.set(HttpHeaders.acceptLanguageHeader, 'ar,en;q=0.8');
+      // نفس visitorData بتاع الجلسة: يوتيوب بيربط رابط الترجمة بيه، ومن
+      // غيره بيرد 200 بجسم فاضي.
+      final visitor = _innerTube.visitorData;
+      if (visitor != null && visitor.isNotEmpty) {
+        request.headers.set('X-Goog-Visitor-Id', visitor);
       }
+      final response = await request.close().timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) return null;
       final raw = await response.transform(utf8.decoder).join();
-      if (raw.trim().isEmpty) {
-        failed();
-        return;
-      }
-      // المحرك ممكن يرجّع json3 أو srt أو قايمة تشغيل HLS بدل vtt، والملف
-      // اللي بيتحفظ جنب الفيديو لازم يكون vtt حقيقي عشان أي مشغّل يقراه.
+      if (raw.trim().isEmpty) return null;
       final cues = parseCues(raw);
-      if (cues.isEmpty) {
-        failed();
-        return;
-      }
-      final temp = File('${Directory.systemTemp.path}/${subtitleFileName(item.title, track.code)}');
-      await temp.writeAsString(cuesToVtt(cues), flush: true);
-      final saved = await _service.publishSubtitle(path: temp.path);
-      if (!mounted) return;
-      if (saved == null || saved.isEmpty) {
-        _snack('الترجمة نزلت بس ماقدرتش أحطها جنب الفيديو.');
-        return;
-      }
-      setState(() => item.subtitlePath = saved);
-      _persistHistory();
+      return cues.isEmpty ? null : cues;
     } catch (_) {
-      // الفيديو اتحفظ عادي، بس الترجمة اللي طلبها ماوصلتش، وده لازم يتقال.
-      failed();
+      return null;
     } finally {
-      client.close();
+      client.close(force: true);
     }
+  }
+
+  /// ملف ترجمة جنب الفيديو من الرابط اللي جه مع الاستخراج.
+  ///
+  /// بيرجّع true لو الملف اتحفظ. الرابط المحفوظ بيستخدم مرة واحدة بس: لو
+  /// رفض، بنجيب رابط جديد من الفحص (مرة واحدة) ونحاول تاني.
+  Future<bool> _saveSubtitleSidecar(DownloadItem item, {bool quiet = false}) async {
+    final track = item.subtitle;
+    if (track == null) return false;
+    if (item.subtitlePath != null || item.subtitleEmbedded) return true;
+
+    var resolved = track;
+    var refreshed = false;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final url = resolved.urlFor(fmt: 'vtt');
+      if (url != null && url.isNotEmpty) {
+        final cues = await _fetchSubtitleCues(url);
+        if (cues != null) {
+          if (await _writeSubtitleCues(item, cues, resolved)) return true;
+        }
+      }
+      if (refreshed) break;
+      final fresh = await _freshSubtitleTrack(item);
+      if (fresh == null) break;
+      resolved = fresh;
+      refreshed = true;
+    }
+    if (!quiet && mounted) {
+      _snack('الترجمة ماجاتش مع الفيديو. الفيديو اتحفظ عادي، وتقدر تجيب الترجمة من زرار «ترجمة» في القايمة.');
+    }
+    return false;
   }
 
   /// بيبدأ مهمة التجهيز ويربطها بمعرّفها، وأي فشل في البداية بيرجع للمستخدم
@@ -739,10 +864,16 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // ترجمات وصلت بعد ما الشيت فتح: بنحدّث القايمة المعروضة على طول.
     if (event['type'] == 'subtitles') {
       final url = event['url'] as String?;
-      final media = _media;
-      if (url == null || media == null || url != _lastUrl) return;
+      if (url == null) return;
       final tracks = _tracksFromEvent(event['subtitles']);
       if (tracks == null) return;
+      final media = _media;
+      if (media == null || url != _lastUrl) {
+        // الإجابة سبقت الكارت (الترجمات بقت بتبدأ مع الفحص): بنحتفظ بيها
+        // وبنحطها على الفيديو أول ما يظهر.
+        if (url == _lastUrl) _pendingCaptions = (tracks, event['checked'] == true);
+        return;
+      }
       // رد فاضي مع `checked` معناه إجابة نهائية: «مفيش ترجمة». رد فاضي من
       // غير العلامة معناه إن الحدث مش بيتكلم عن الترجمات.
       final checked = event['checked'] == true;
@@ -840,8 +971,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         if (files is List && files.isNotEmpty && files.first is String) {
           item.savedPath = files.first as String;
         }
-        // الترجمة اللي اتطلبت مع التنزيل بتتحط جنب الملف بعد ما يخلص.
-        unawaited(_saveSubtitleSidecar(item));
+        // الترجمة اللي اتطلبت مع التنزيل: المحرك هو اللي نزّل ملفها، وبنقول
+        // بالظبط إيه اللي حصل.
+        unawaited(_finishSubtitle(item, event));
       } else if (status == 'error') {
         item.updatingEngine = false;
         item.merging = false;
@@ -945,7 +1077,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         folder: _folder,
         folders: _folders,
         mediaNotifier: _mediaNotifier,
-        onStart: (option, extras, subtitle) => _enqueuePlaylist(items, option, extras, subtitle: subtitle),
+        onStart: (option, extras, subtitle, {embedSubtitle = false}) =>
+            _enqueuePlaylist(items, option, extras, subtitle: subtitle),
       );
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return;
@@ -1086,7 +1219,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         folder: _folder,
         folders: _folders,
         mediaNotifier: _mediaNotifier,
-        onStart: (option, extras, subtitle) async {
+        onStart: (option, extras, subtitle, {embedSubtitle = false}) async {
           final rows = await _enqueuePlaylist(items, option, extras, switchTab: false, subtitle: subtitle);
           created = rows;
           _youtubeBatch
@@ -1148,15 +1281,32 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _searchQuery = query;
       _searchResults = <SearchResult>[];
       _searchDone = false;
+      _searchContinuation = null;
       _shortPages = 0;
       _searchMore = false;
       _media = null;
       _mediaNotifier.value = null;
     });
+    final generation = ++_searchGeneration;
     try {
+      // ١) InnerTube: بحث واحد سريع من غير بايثون.
+      final fast = await _innerTube.search(query);
+      if (!mounted || generation != _searchGeneration) return;
+      if (fast != null) {
+        setState(() {
+          _searchResults = fast.results;
+          _searchContinuation = fast.continuation;
+          _searchDone = fast.continuation == null;
+          _searching = false;
+        });
+        if (fast.results.isEmpty) _snack('مفيش نتائج للبحث ده.');
+        return;
+      }
+      // ٢) المحرك: نفس اللي كان.
       final results = await _service.search(query, limit: _searchPage);
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
+        _searchContinuation = null;
         _searchResults = results;
         _shortPages = results.length < _searchPage ? 1 : 0;
         _searchDone = searchExhausted(
@@ -1181,7 +1331,25 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (_searchMore || _searchDone || _searchQuery.isEmpty || _searching) return;
     final wanted = nextSearchLimit(_searchResults.length);
     setState(() => _searchMore = true);
+    final generation = _searchGeneration;
     try {
+      final token = _searchContinuation;
+      if (token != null) {
+        final more = await _innerTube.search(_searchQuery, continuation: token);
+        if (!mounted || generation != _searchGeneration) return;
+        if (more != null) {
+          final seen = _searchResults.map((result) => result.id).toSet();
+          setState(() {
+            _searchResults = <SearchResult>[
+              ..._searchResults,
+              ...more.results.where((result) => !seen.contains(result.id)),
+            ];
+            _searchContinuation = more.continuation;
+            _searchDone = more.continuation == null;
+          });
+          return;
+        }
+      }
       final results = await _service.search(_searchQuery, limit: wanted);
       if (!mounted) return;
       final seen = _searchResults.map((result) => result.id).toSet();
@@ -1224,6 +1392,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     await _playMedia();
   }
 
+  /// ترجمات وصلت قبل ما الفيديو نفسه يظهر: بتتحفظ هنا وتتحط عليه أول ما يجي.
+  (List<SubtitleTrack>, bool)? _pendingCaptions;
+
+  /// فحوصات شغّالة دلوقتي، مفتاحها الرابط: نفس الرابط مرتين = نداء واحد.
+  final Map<String, Future<MediaInfo?>> _inflightProbes = <String, Future<MediaInfo?>>{};
+
   Future<MediaInfo?> _probe(
     String url, {
     bool openSheet = false,
@@ -1232,6 +1406,29 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   }) async {
     // الفحص بيحصل هنا كمان، مش بس في الكوتلن، عشان المستخدم يشوف السبب
     // فورًا من غير ما المحرك يشتغل أصلًا.
+    // نفس الرابط بنفس الطلب = نداء واحد. طلب مختلف (شيت/تشغيل/تنزيل) له
+    // مفتاح مختلف، عشان مايرجعش نتيجة اتعملت لغرض تاني.
+    // المفتاح بالمعرّف القانوني: نتيجة مبحوث عنها ورابط ملزوق لنفس الفيديو
+    // بقوا نفس المفتاح، فالشيت التاني بيفتح من غير فحص جديد.
+    final canonical = youtubeVideoId(url) ?? url;
+    final key = '$canonical|$openSheet|$playNow|${provisional?.id ?? ''}';
+    final running = _inflightProbes[key];
+    if (running != null) return running;
+    final future = _probeOnce(url, openSheet: openSheet, playNow: playNow, provisional: provisional);
+    _inflightProbes[key] = future;
+    try {
+      return await future;
+    } finally {
+      _inflightProbes.remove(key);
+    }
+  }
+
+  Future<MediaInfo?> _probeOnce(
+    String url, {
+    bool openSheet = false,
+    bool playNow = false,
+    SearchResult? provisional,
+  }) async {
     final problem = UrlValidator.problem(url);
     if (problem != null) {
       setState(() {
@@ -1249,6 +1446,33 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _probing = true;
       _error = null;
     });
+    // هوية الفيديو وترجماته من InnerTube الأول (لو الرابط يوتيوب): الكارت
+    // بيظهر في نص ثانية، والجودات بتيجي بعده من المحرك.
+    final videoId = youtubeVideoId(url);
+    // ترجمات المسار السريع: بتتحفظ هنا عشان المحرك لما يرد مايمسحهاش.
+    List<SubtitleTrack>? fastTracks;
+    if (videoId != null) {
+      final fast = await _innerTube.player(videoId);
+      if (!mounted) return null;
+      if (fast != null) {
+        fastTracks = fast.subtitles;
+        final draft = MediaInfo(
+          title: fast.title,
+          uploader: fast.channel,
+          source: 'youtube',
+          durationSeconds: fast.durationSeconds,
+          thumbnailUrl: fast.thumbnailUrl,
+          subtitles: fast.subtitles,
+          captionsChecked: fast.subtitles.isNotEmpty,
+        );
+        setState(() => _media = draft);
+        _mediaNotifier.value = draft;
+        if (openSheet && !_sheetOpened) {
+          _sheetOpened = true;
+          unawaited(_openQualitySheet());
+        }
+      }
+    }
     // إحنا عارفين العنوان والمدة من نتيجة البحث: بنفتح الشيت على طول بالهيكل
     // المتحرك، والمحرك بيكمّل في الخلفية والقايمة بتتملي وهي مفتوحة.
     if (openSheet && provisional != null) {
@@ -1261,17 +1485,45 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       );
       setState(() => _media = draft);
       _mediaNotifier.value = draft;
-      _sheetOpened = false;
-      // بلوك مموّه في النص بدل شيت فاضي: بيتقفل أول ما البيانات توصل.
-      _showPrepareOverlay();
+      // الهوية معروفة من نتيجة البحث: الشيت بيفتح على طول بهيكل متحرك،
+      // والجودات بتيجي بعده وهي مفتوحة. مفيش انتظار لصورة كاملة.
+      _sheetOpened = true;
+      unawaited(_openQualitySheet());
     } else if (playNow) {
       // دوسة صف بتشغّل: نفس البلوك، بس من غير ما يتحوّل لشيت.
       _showPrepareOverlay(handOver: false);
     }
     try {
-      final media = await _service.probe(url);
+      final probed = await _service.probe(url);
       if (!mounted) return null;
       _hidePrepareOverlay();
+      // المستخدم جرّب رابط تاني وهو مستني؟ النتيجة القديمة ماتغطيش على
+      // الجديدة.
+      if (url != _lastUrl.trim()) return null;
+      // ترجمات وصلت قبل الفيديو؟ بقت جزء منه.
+      final pending = _pendingCaptions;
+      _pendingCaptions = null;
+      final media = pending == null
+          ? probed
+          : MediaInfo(
+              title: probed.title,
+              uploader: probed.uploader,
+              source: probed.source,
+              durationSeconds: probed.durationSeconds,
+              thumbnailUrl: probed.thumbnailUrl,
+              formats: probed.formats,
+              isDemo: probed.isDemo,
+              limited: probed.limited,
+              // الترجمة اللي جت من المسار السريع بتفضل لو المحرك مارجّعش
+              // حاجة: الرد ده بيضيف، مايمسحش.
+              subtitles: probed.subtitles.isNotEmpty
+                  ? probed.subtitles
+                  : ((fastTracks?.isNotEmpty ?? false) ? fastTracks! : pending.$1),
+              captionsChecked: probed.captionsChecked ||
+                  pending.$2 ||
+                  (fastTracks?.isNotEmpty ?? false) ||
+                  pending.$1.isNotEmpty,
+            );
       setState(() {
         _media = media;
         _searchResults = <SearchResult>[];
@@ -1285,14 +1537,27 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return null;
       _hidePrepareOverlay();
-      setState(() => _error = error.message);
+      if (_sheetOpened) {
+        // الشيت اتفتح على الهوية والفحص فشل: بنقفله ونقول السبب بدل ما
+        // يفضل بهيكل متحرك للأبد.
+        _sheetOpened = false;
+        Navigator.of(context).pop();
+      }
+      // فحص قديم فشل بعد ما المستخدم جرّب رابط تاني: ماينفعش يحطّ خطأ على
+      // الرابط الجديد.
+      if (url == _lastUrl.trim()) setState(() => _error = error.message);
       return null;
     } finally {
       if (mounted) setState(() => _probing = false);
     }
   }
 
-  Future<void> _startDownload(FormatOption option, List<DownloadOption> extras, SubtitleTrack? subtitle) async {
+  Future<void> _startDownload(
+    FormatOption option,
+    List<DownloadOption> extras,
+    SubtitleTrack? subtitle, {
+    bool embedSubtitle = false,
+  }) async {
     final media = _media;
     if (media == null) return;
 
@@ -1326,6 +1591,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       extras: effectiveExtras,
       subtitle: subtitle,
       subtitleTracks: media.subtitles,
+      // الترجمة جوّه الفيديو محتاجة معرّف الفيديو لو حصلت إعادة محاولة.
+      videoId: youtubeVideoId(_lastUrl),
+      embedSubtitle: embedSubtitle && subtitle != null,
     );
     // العنصر بيتضاف في آخر القائمة، فترتيب القائمة هو ترتيب الطابور.
     setState(() => _downloads.add(item));
@@ -1362,6 +1630,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     // التكميل يستخدم نفس المجلد.
     final stagingKey = item.stagingKey ?? DateTime.now().millisecondsSinceEpoch.toString();
     item.stagingKey = stagingKey;
+    // الترجمة شغل المحرك: الفلاجز بتتبني من العنصر نفسه وقت الطلب، فالتكميل
+    // وإعادة المحاولة بعد إعادة تشغيل التطبيق بيطلبوا الترجمة كمان.
+    final extras = <DownloadOption>[
+      ...item.extras,
+      if (item.subtitle != null && !item.extras.any((option) => option.key == '--write-subs'))
+        ...subtitleOptions(item.subtitle!),
+    ];
     try {
       final jobId = await _service.startDownload(
         url: item.url ?? _lastUrl,
@@ -1371,7 +1646,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         expectedBytes: _expectedBytesFor(option),
         stagingKey: stagingKey,
         resume: resume || (item.stagingKey != null && item.percent > 0),
-        extras: item.extras,
+        extras: extras,
+        embedSubtitle: item.embedSubtitle,
       );
       if (!mounted) return;
       setState(() => item.id = jobId);
@@ -1662,6 +1938,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     await showFormatSheet(
       context: context,
       media: media,
+      // خدمة الترجمة بتحتاج رابط الفيديو نفسه.
+      videoUrl: _lastUrl,
+      transcriptApi: _transcriptApi,
       // لسه مفيش جودات: الشيت بيعرض هيكل متحرك بدل ما يبقى فاضي.
       loading: media.formats.isEmpty,
       folder: _folder,
@@ -1689,7 +1968,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     _persistHistory();
     _snack('اتلغى التنزيل.');
-    _pumpQueue();
+    // مش بنحرّك الطابور هنا: رجوع النداء معناه إن الطلب اتقبل، مش إن
+    // العامل خلص. الطابور بيتحرك من حدث «cancelled» النهائي.
   }
 
   /// حذف العنصر من القائمة بس. الملف اللي خلص بيفضل على الجهاز.
@@ -1948,17 +2228,29 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     return _shell();
   }
 
+  /// سطر الانتظار اللي بيغطي الشاشة دلوقتي: بحث شغّال، أو رابط بيتحوّل لكارت.
+  /// مسار الفحص اللي بيفتح الشيت أو بيشغّل ليه بلوكه لوحده (بنجهّز الفيديو)،
+  /// فمابنغلفهوش مرتين.
+  String? get _waitingLabel {
+    if (_searching) return 'استنى شوية… بندوّر على الفيديوهات';
+    if (_probing && !_prepareOverlayOpen) return 'استنى شوية… بنجيب الفيديو';
+    return null;
+  }
+
   /// جسم التطبيق. مطلوب لوحده عشان شاشة التمويه تبنيه ورا الـblur.
   Widget _shell() {
     final activeCount = _downloads.where((item) => item.isActive).length;
     return Scaffold(
         body: SafeArea(
           bottom: false,
-          child: IndexedStack(
+          child: Stack(
+            children: [
+              IndexedStack(
             index: _tab,
             children: [
               HomeScreen(
                 folders: _folders,
+                mediaUrl: _lastUrl,
                 clipboardOffer: _clipboardOffer,
                 onUseClipboard: () {
                   final offer = _clipboardOffer;
@@ -2068,6 +2360,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 },
                 onClearHistory: _clearHistory,
               ),
+            ],
+          ),
+              // انتظار البحث أو تحويل الرابط: بلوك مموّه في نص الشاشة،
+              // بيقفل لوحده أول ما الإجابة توصل أو الطلب يفشل برسالته.
+              if (_waitingLabel != null)
+                Positioned.fill(child: WaitingOverlay(label: _waitingLabel!)),
             ],
           ),
         ),
