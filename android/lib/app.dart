@@ -991,6 +991,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       item.percent = (event['percent'] as num?)?.toDouble() ?? item.percent;
       item.speedBytesPerSecond = (event['speed'] as num?)?.toDouble();
       item.etaSeconds = (event['eta'] as num?)?.toInt();
+      // الحجم الكلي اللي التقدم محسوب عليه: صف التنزيل بيعرضه.
+      final eventTotal = (event['totalBytes'] as num?)?.toInt();
+      if (eventTotal != null && eventTotal > 0) item.totalBytes = eventTotal;
       if (status == 'done') {
         item.phase = DownloadPhase.done;
         item.merging = false;
