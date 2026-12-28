@@ -151,6 +151,7 @@ class DownloadItem {
     this.percent = 0,
     this.speedBytesPerSecond,
     this.etaSeconds,
+    this.totalBytes,
     this.message,
     this.isDemo = false,
     this.url,
@@ -182,6 +183,10 @@ class DownloadItem {
   double percent;
   double? speedBytesPerSecond;
   int? etaSeconds;
+
+  /// الحجم الكلي اللي التقدم محسوب عليه: بييجي من حدث التقدم، ومصدره الحجم
+  /// الحقيقي من السيرفر مش تقدير.
+  int? totalBytes;
   String? message;
   final bool isDemo;
 
