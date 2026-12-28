@@ -328,8 +328,8 @@ class SettingsScreen extends StatelessWidget {
             // نقطة التواصل: صف واحد هادي، وبيفتح شيت فيه واتساب وتيليجرام.
             // مفيش أي طلب شبكة من التطبيق نفسه.
             _ActionRow(
-              label: 'كلّم المطوّر',
-              hint: 'سؤال أو اقتراح أو مشكلة؟ ابعتلي.',
+              label: 'تواصل مع المطوّر',
+              hint: 'واتساب · سؤال أو اقتراح أو مشكلة؟',
               icon: Icons.mail_outline_rounded,
               onTap: () => showContactSheet(context),
             ),
