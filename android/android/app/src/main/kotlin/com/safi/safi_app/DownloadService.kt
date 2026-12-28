@@ -123,7 +123,7 @@ class DownloadService : Service() {
                 // حاجة من غير startForeground بعد startForegroundService، لأن
                 // النظام بيرمي استثناء ساعتها.
                 if (jobs.isEmpty()) {
-                    finish()
+                    foregroundThenStop()
                     return START_NOT_STICKY
                 }
                 foreground(build())
@@ -143,9 +143,9 @@ class DownloadService : Service() {
                     }
                 }
                 jobs.clear()
-                finish()
+                foregroundThenStop()
             }
-            ACTION_STOP -> finish()
+            ACTION_STOP -> foregroundThenStop()
         }
         return START_NOT_STICKY
     }
@@ -161,6 +161,34 @@ class DownloadService : Service() {
             // لو النظام رفض الخدمة الأمامية، بنقفلها بهدوء والتنزيل بيكمّل.
             finish()
         }
+    }
+
+    /// أي أمر بيوقف الخدمة لازم يمر بـstartForeground الأول.
+    ///
+    /// أندرويد ٨+ بيعتبر كل startForegroundService وعد لازم يتنفّذ خلال ثواني،
+    /// ولو الخدمة اتقفلت من غيره النظام بيرمي
+    /// ForegroundServiceDidNotStartInTimeException ويقتل التطبيق كله. ده اللي
+    /// كان بيحصل مع الإيقاف والإلغاء والحذف.
+    private fun foregroundThenStop() {
+        try {
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+            startForeground(
+                NOTIFICATION_ID,
+                builder
+                    .setContentTitle("Safi")
+                    .setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setOnlyAlertOnce(true)
+                    .build(),
+            )
+        } catch (t: Throwable) {
+            // لو النظام رفض، بنقفل بأي حال.
+        }
+        finish()
     }
 
     private fun finish() {

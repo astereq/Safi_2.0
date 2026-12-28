@@ -135,18 +135,25 @@ object NativeYoutubeExtractor {
         val audioUrl = bestAudio?.content
 
         val byHeight = LinkedHashMap<Int, VideoStream>()
+        // mp4 الأول عند نفس الارتفاع: الدمج السريع بـMediaMuxer بيشتغل عليه
+        // على طول، وwebm محتاج إعادة ترميز أو بيفشل خالص.
         for (video in info.videoStreams) {
             if (!downloadable(video, video.content)) continue
             val height = resolutionHeight(video.resolution)
             if (height <= 0) continue
-            byHeight[height] = video
+            val current = byHeight[height]
+            val better = current == null ||
+                (suffixOf(video.format) == "mp4" && suffixOf(current.format) != "mp4")
+            if (better) byHeight[height] = video
         }
         for (video in info.videoOnlyStreams) {
             if (!downloadable(video, video.content)) continue
             val height = resolutionHeight(video.resolution)
             if (height <= 0) continue
-            if (byHeight.containsKey(height)) continue
-            byHeight[height] = video
+            val current = byHeight[height]
+            val better = current == null ||
+                (suffixOf(video.format) == "mp4" && suffixOf(current.format) != "mp4")
+            if (better) byHeight[height] = video
         }
 
         val formats = mutableListOf<Map<String, Any?>>()
