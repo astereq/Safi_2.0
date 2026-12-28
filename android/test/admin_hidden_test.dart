@@ -166,8 +166,9 @@ void main() {
     await tester.pump();
 
     // سطر المصمم في آخر الشاشة، وإصدار المحرك لسه للمطوّر.
-    // التوقيع الجديد: «Made by» باللاتيني ولوحة ذهبية بالاسم.
-    expect(find.text('Made by'), findsOneWidget);
+    // التوقيع: «Developed by» باللاتيني، ولوحة ذهبية لكل اسم.
+    expect(find.text('Developed by'), findsOneWidget);
+    expect(find.text('Saeed Ebrahim'), findsOneWidget);
     expect(find.text('Gamal Nasser Gamal'), findsOneWidget);
     expect(find.textContaining('إصدار yt-dlp'), findsNothing);
     // اللي المستخدم محتاجه لسه موجود.
@@ -184,8 +185,9 @@ void main() {
     await tester.pumpWidget(_host(_settings()));
     await tester.pump();
 
-    // التوقيع الجديد: «Made by» باللاتيني ولوحة ذهبية بالاسم.
-    expect(find.text('Made by'), findsOneWidget);
+    // التوقيع: «Developed by» باللاتيني، ولوحة ذهبية لكل اسم.
+    expect(find.text('Developed by'), findsOneWidget);
+    expect(find.text('Saeed Ebrahim'), findsOneWidget);
     expect(find.text('Gamal Nasser Gamal'), findsOneWidget);
     expect(find.textContaining('إصدار yt-dlp'), findsOneWidget);
   });
