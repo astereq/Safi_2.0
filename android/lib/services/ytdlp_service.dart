@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import 'subtitles.dart';
+import 'title_clean.dart';
+import 'youtube_links.dart';
 
 /// نتيجة فحص المحرك عند بدء التطبيق.
 class EngineStatus {
@@ -51,6 +53,7 @@ class Diagnostics {
     required this.lastStage,
     required this.lastSelector,
     required this.lastError,
+    required this.probeTimings,
     required this.report,
   });
 
@@ -63,6 +66,9 @@ class Diagnostics {
   final String lastStage;
   final String lastSelector;
   final String lastError;
+
+  /// أزمنة آخر فحص لكل عميل يوتيوب: `default=3200ms tv=5100ms(fail)`.
+  final String probeTimings;
   final String report;
 }
 
@@ -80,7 +86,7 @@ class YtdlpUnavailable implements Exception {
 /// لو الإضافة غير موصولة بعد، يرجع الخدمة بيانات عرض معلّمة بـisDemo
 /// بدل ما تنهار الواجهة.
 class YtdlpService {
-  YtdlpService();
+  YtdlpService({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
 
   static const MethodChannel _channel = MethodChannel('safi/ytdlp');
   static const MethodChannel _adminChannel = MethodChannel('safi/admin');
@@ -108,19 +114,32 @@ class YtdlpService {
     }
   }
 
-  // كاش في الجلسة: نفس الرابط يتفتح تاني من غير أي نداء للمحرك.
-  final Map<String, MediaInfo> _probeCache = <String, MediaInfo>{};
+  // كاش الفحص: المفتاح معرّف الفيديو مش الرابط، عشان لينك المشاركة ولينك
+  // المشاهدة لنفس الفيديو يبقوا نفس المدخل. وليه صلاحية: روابط التشغيل
+  // والجودات بتتغيّر، فمش صح نفضل نستخدم نتيجة قديمة للأبد.
+  final Map<String, _ProbeEntry> _probeCache = <String, _ProbeEntry>{};
+  static const Duration _probeTtl = Duration(minutes: 30);
+  static const int _probeCacheLimit = 40;
+
+  /// وقت الفحص، بيتغيّر في الاختبارات بس.
+  final DateTime Function() _clock;
 
   Future<MediaInfo> probe(String url) async {
-    final cached = _probeCache[url];
-    if (cached != null) return cached;
+    final key = probeCacheKey(url);
+    final cached = _probeCache[key];
+    if (cached != null && _clock().difference(cached.at) < _probeTtl) {
+      return cached.media;
+    }
     try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>('probe', {'url': url});
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'probe',
+        {'url': probeTargetUrl(url)},
+      );
       if (raw == null) {
         throw const YtdlpUnavailable('لم يرجع المحرك أي بيانات عن الرابط.');
       }
       final media = _mediaFromMap(raw);
-      _probeCache[url] = media;
+      _rememberProbe(key, media);
       return media;
     } on MissingPluginException {
       _demo = true;
@@ -128,6 +147,16 @@ class YtdlpService {
     } on PlatformException catch (error) {
       throw YtdlpUnavailable(error.message ?? 'تعذّر قراءة الرابط.');
     }
+  }
+
+  void _rememberProbe(String key, MediaInfo media) {
+    final now = _clock();
+    _probeCache.removeWhere((_, entry) => now.difference(entry.at) >= _probeTtl);
+    if (_probeCache.length >= _probeCacheLimit) {
+      // الأقدم بيخرج الأول: الترتيب هنا إدخال، والكاش صغير أصلًا.
+      _probeCache.remove(_probeCache.keys.first);
+    }
+    _probeCache[key] = _ProbeEntry(media, now);
   }
 
   Future<String> startDownload({
@@ -319,6 +348,7 @@ class YtdlpService {
         lastStage: text('lastStage'),
         lastSelector: text('lastSelector'),
         lastError: text('lastError'),
+        probeTimings: text('probeTimings'),
         report: text('report'),
       );
     } catch (_) {
@@ -468,15 +498,27 @@ class YtdlpService {
         ),
       );
     }
+    final uploader = raw['uploader'] as String? ?? '';
+    final source = raw['source'] as String? ?? '';
+    final duration = (raw['durationSeconds'] as num?)?.toInt() ?? 0;
     return MediaInfo(
-      title: raw['title'] as String? ?? 'بدون عنوان',
-      uploader: raw['uploader'] as String? ?? '',
-      source: raw['source'] as String? ?? '',
-      durationSeconds: (raw['durationSeconds'] as num?)?.toInt() ?? 0,
+      // عنوان الصفحة مش اسم الفيديو: عدّادات ورابط بيتشالوا هنا مرة واحدة،
+      // فكل الشاشات بتشوف اسم حقيقي.
+      title: cleanMediaTitle(
+        raw['title'] as String?,
+        uploader: uploader,
+        source: source,
+        durationSeconds: duration,
+      ),
+      uploader: uploader,
+      source: source,
+      durationSeconds: duration,
       thumbnailUrl: raw['thumbnailUrl'] as String?,
       formats: formats,
       limited: raw['limited'] == true,
       subtitles: subtitleTracksFromPayload(raw['subtitles']) ?? const <SubtitleTrack>[],
+      // مفتاح غايب (نسخة أقدم من المحرك) = اعتبر الإجابة نهائية زي الأول.
+      captionsChecked: raw['captionsChecked'] != false,
     );
   }
 
@@ -503,4 +545,12 @@ class YtdlpService {
       ],
     );
   }
+}
+
+/// مدخل في كاش الفحص: البيانات ووقت الفحص، عشان نعرف امتى يبقى قديم.
+class _ProbeEntry {
+  _ProbeEntry(this.media, this.at);
+
+  final MediaInfo media;
+  final DateTime at;
 }

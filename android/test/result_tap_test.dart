@@ -1,0 +1,163 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:safi_app/app.dart';
+
+/// الدوسة على صف نتيجة بقت بتشغّل على طول — نفس مسار علامة التشغيل في
+/// الكارت — وزرار التنزيل هو اللي بيفتح شيت الجودة. الاختبار ده بيمشي على
+/// التطبيق الحقيقي مش على ويدجت لوحده.
+const _channel = MethodChannel('safi/ytdlp');
+
+Map<String, dynamic> _searchPayload() => <String, dynamic>{
+      'ok': true,
+      'results': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'nq6kaMYdJhQ',
+          'title': 'طريقة عمل القهوة',
+          'duration': 225,
+          'uploader': 'قناة طبخ',
+          'thumbnail': 'https://i.ytimg.com/vi/nq6kaMYdJhQ/hq720.jpg',
+          'url': 'https://www.youtube.com/watch?v=nq6kaMYdJhQ',
+        },
+      ],
+    };
+
+Map<String, dynamic> _probePayload() => <String, dynamic>{
+      'title': 'طريقة عمل القهوة',
+      'uploader': 'قناة طبخ',
+      'source': 'youtube',
+      'durationSeconds': 225,
+      'thumbnailUrl': 'https://i.ytimg.com/vi/nq6kaMYdJhQ/hq720.jpg',
+      'formats': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': '18',
+          'label': '360p',
+          'sub': 'MP4',
+          'kind': 'video',
+          'height': 360,
+          'formatId': '18',
+          'sizeBytes': 8200000,
+        },
+        <String, dynamic>{
+          'id': '137',
+          'label': '1080p',
+          'sub': 'MP4',
+          'kind': 'video',
+          'height': 1080,
+          'formatId': '137',
+          'sizeBytes': 25200000,
+        },
+        <String, dynamic>{
+          'id': '140',
+          'label': 'صوت',
+          'sub': 'M4A',
+          'kind': 'audio',
+          'audioQuality': '128kbps',
+          'formatId': '140',
+          'sizeBytes': 3400000,
+        },
+      ],
+    };
+
+Future<void> _open(WidgetTester tester) async {
+  // مقاس موبايل: التطبيق كله مبني على ٣٩٠، وعلى مقاس الاختبار الافتراضي
+  // العناصر بتطلع برّه الشاشة.
+  // أوسع من ٣٩٠ شوية: خط الاختبار مش خط التطبيق، وسطر الكارت بيطلع
+  // بيتجاوز الحد بنص بكسل في الاختبار بس.
+  tester.view.physicalSize = const Size(420, 900);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(const SafiApp());
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('يلا نبدأ'));
+  await tester.pump();
+}
+
+Future<void> _search(WidgetTester tester) async {
+  await tester.enterText(find.byType(TextField).hitTestable().first, 'قهوة');
+  await tester.pump();
+  await tester.tap(find.byIcon(Icons.arrow_back_rounded).hitTestable());
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  late List<MethodCall> calls;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    calls = <MethodCall>[];
+  });
+
+  void mock(Future<Object?> Function(MethodCall call) handler) {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, (call) async {
+      calls.add(call);
+      return handler(call);
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, null));
+  }
+
+  testWidgets('دوسة على الصف بتجهّز وتشغّل على طول، والشيت مايفتحش', (tester) async {
+    // التجهيز بيفضل معلّق: إحنا عايزين نشوف إن التطبيق دخل مسار التشغيل
+    // فعلًا، مش إنه وصل للمشغّل (ده بيحتاج جهاز).
+    final pending = Completer<Object?>();
+    mock((call) async {
+      if (call.method == 'search') return _searchPayload();
+      if (call.method == 'probe') return _probePayload();
+      if (call.method == 'download') return pending.future;
+      return null;
+    });
+
+    await _open(tester);
+    await _search(tester);
+    expect(find.text('طريقة عمل القهوة'), findsOneWidget);
+
+    await tester.tap(find.text('طريقة عمل القهوة'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // مسار التشغيل اشتغل: طلب تجهيز بأقل جودة فيديو، والبلوك بيقول إنه بيجهّز.
+    final prepare = calls.where((call) => call.method == 'download').toList();
+    expect(prepare, hasLength(1));
+    final args = prepare.single.arguments as Map;
+    expect(args['prepareOnly'], isTrue);
+    expect(args['formatId'], '18');
+    expect(find.textContaining('بنجهّز الفيديو'), findsOneWidget);
+
+    // وشيت الجودة مش موجود خالص.
+    expect(find.textContaining('شاهد دلوقتي'), findsNothing);
+
+    // بنقفل الطلب بخطأ عشان نسيبهوش معلّق: مفيش تايمر مهلة بيفضل شغّال
+    // بعد الاختبار.
+    pending.completeError(PlatformException(code: 'ENGINE', message: 'مفيش نت.'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('زرار التنزيل بيفتح شيت الجودة زي ما كان', (tester) async {
+    mock((call) async {
+      if (call.method == 'search') return _searchPayload();
+      if (call.method == 'probe') return _probePayload();
+      return null;
+    });
+
+    await _open(tester);
+    await _search(tester);
+    expect(find.text('طريقة عمل القهوة'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.download_rounded));
+    // الشيت بيفتح بحركة قصيرة؛ مفيش pumpAndSettle عشان الشيت فيه حاجات
+    // بتتحرك على طول.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.textContaining('شاهد دلوقتي'), findsOneWidget);
+    expect(calls.where((call) => call.method == 'download'), isEmpty);
+  });
+}

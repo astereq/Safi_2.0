@@ -56,6 +56,29 @@ void main() {
     expect(tapped?.id, 'a');
   });
 
+  testWidgets('الدوسة على الصف نفسه بتروح لمسار التشغيل مش للتنزيل', (tester) async {
+    SearchResult? picked;
+    SearchResult? downloaded;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(
+          body: SearchResultsList(
+            results: const [_result],
+            onPick: (value) => picked = value,
+            onDownload: (value) => downloaded = value,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('قرآن كريم قبل النوم'));
+    await tester.pump();
+    expect(picked?.id, 'a');
+    expect(downloaded, isNull);
+  });
+
   testWidgets('الصف المشغول بيعرض دايرة بدل الزرار', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

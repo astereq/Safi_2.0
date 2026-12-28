@@ -28,7 +28,36 @@ class _SearchFieldState extends State<SearchField> {
   final TextEditingController _controller = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    widget.focusNode?.addListener(_onFocus);
+  }
+
+  @override
+  void didUpdateWidget(SearchField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode?.removeListener(_onFocus);
+      widget.focusNode?.addListener(_onFocus);
+    }
+  }
+
+  /// لو الحقل أخد المؤشر وهو مش ظاهر (المستخدم نازل تحت في الصفحة)، بنرجّع
+  /// الشاشة له — الدوسة على «يوتيوب» لازم تودّيه لمكان الكتابة.
+  void _onFocus() {
+    final node = widget.focusNode;
+    if (node == null || !node.hasFocus || !mounted) return;
+    Scrollable.ensureVisible(
+      context,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+      alignment: 0.1,
+    );
+  }
+
+  @override
   void dispose() {
+    widget.focusNode?.removeListener(_onFocus);
     _controller.dispose();
     super.dispose();
   }
@@ -81,6 +110,11 @@ class _SearchFieldState extends State<SearchField> {
           const SizedBox(width: 10),
           Expanded(
             child: TextField(
+              // المؤشر لازم يكون مربوط بالحقل فعلًا: تبويب «يوتيوب» وشريحة
+              // يوتيوب بيعملوا requestFocus على النود ده، ولو مش مربوط
+              // بالTextField النداء بيروح على حاجة مش موجودة — الدوسة تبقى
+              // من غير أي أثر.
+              focusNode: widget.focusNode,
               controller: _controller,
               onChanged: widget.onChanged,
               onSubmitted: (_) => _submit(),

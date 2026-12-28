@@ -86,6 +86,7 @@ class _AdminScreenState extends State<AdminScreen> {
       buffer.writeln('last stage: ${d.lastStage}');
       buffer.writeln('last selector: ${d.lastSelector}');
       buffer.writeln('last error: ${d.lastError}');
+      buffer.writeln('probe timings: ${d.probeTimings.isEmpty ? '(no probe yet)' : d.probeTimings}');
       if (d.report.isNotEmpty) {
         buffer.writeln('--- environment ---');
         buffer.writeln(d.report);

@@ -9,6 +9,7 @@ import '../widgets/format_sheet.dart';
 import '../widgets/media_card.dart';
 import '../widgets/search_field.dart';
 import '../widgets/search_results.dart';
+import '../widgets/update_prompt.dart';
 import '../widgets/contact_sheet.dart';
 import '../widgets/site_row.dart';
 
@@ -33,6 +34,8 @@ class HomeScreen extends StatelessWidget {
     required this.onAudioMode,
     required this.onOpenBrowser,
     this.updateAvailable = false,
+    this.updateVersion,
+    this.onUpdate,
     this.onOpenSettings,
     required this.onSearch,
     required this.onYoutubeTab,
@@ -47,6 +50,7 @@ class HomeScreen extends StatelessWidget {
     this.resultsDone = false,
     this.busyResultId,
     required this.onOpenYoutube,
+    this.onPlayMedia,
     this.onPrepareWatch,
   });
 
@@ -93,12 +97,21 @@ class HomeScreen extends StatelessWidget {
   /// بيفتح تاب يوتيوب: سرد قناة أو قائمة تشغيل، اختيار فيديوهات، وتنزيلهم.
   final VoidCallback onOpenYoutube;
 
+  /// تشغيل الفيديو على طول من كارت الفيديو (من غير شيت جودة).
+  final VoidCallback? onPlayMedia;
+
   /// تجهيز نسخة للمشاهدة جوّه التطبيق من كارت الفيديو.
   final Future<String> Function(FormatOption option, void Function(double percent) onProgress)?
       onPrepareWatch;
 
   /// فيه تحديث فعلي للتطبيق؟ الكارت بيظهر بس لما تكون القيمة دي true.
   final bool updateAvailable;
+
+  /// رقم النسخة الأحدث لو معروف، بيظهر في شريط التحديث.
+  final String? updateVersion;
+
+  /// زرار «حدّث» في الشريط: بيفتح تنزيل النسخة الجديدة.
+  final VoidCallback? onUpdate;
   final VoidCallback? onOpenSettings;
 
   @override
@@ -120,12 +133,6 @@ class HomeScreen extends StatelessWidget {
                 ],
               ),
             ),
-            if (clipboardOffer != null)
-              _ClipboardBanner(
-                url: clipboardOffer!,
-                onUse: onUseClipboard,
-                onDismiss: onDismissClipboard,
-              ),
             const Padding(
               padding: EdgeInsets.fromLTRB(18, 0, 18, 0),
               child: Text('حمّل اللي تحبه، بجودتك.', style: SafiText.meta),
@@ -138,8 +145,17 @@ class HomeScreen extends StatelessWidget {
               onMore: onOpenBrowser,
             ),
             const SizedBox(height: 16),
+            // شريط التحديث الدائم: بيقعد طول ما فيه نسخة أحدث.
             if (updateAvailable)
-              _UpdateCard(onOpen: onOpenSettings),
+              UpdateBar(onUpdate: onUpdate ?? () {}, version: updateVersion),
+            // شريط الرابط المنسوخ: سطر رفيع ملزوق في خانة البحث، مكانه
+            // بالظبط اللي المستخدم بيروح له عشان يلزق.
+            if (clipboardOffer != null)
+              _ClipboardBanner(
+                url: clipboardOffer!,
+                onUse: onUseClipboard,
+                onDismiss: onDismissClipboard,
+              ),
             SearchField(
               onSubmitted: onFetch,
               onChanged: onUrlChanged,
@@ -222,7 +238,9 @@ class HomeScreen extends StatelessWidget {
                 ),
                 onOpenDownloads: onOpenDownloads,
               )
-            else
+            else if (clipboardOffer == null)
+              // وفيه رابط في الحافظة معروض فوق؟ الكارت ده بيقول نفس الكلام
+              // مرتين، فبيغيب لحد ما الشريط يتقفل.
               const _EmptyCard(),
             const SizedBox(height: 18),
             Padding(
@@ -317,74 +335,6 @@ class _YoutubeCard extends StatelessWidget {
 
 /// كارت التحديث: بيظهر في الرئيسية بس لما يكون فيه تحديث فعلي، وبيفتح
 /// الإعدادات على طول. مفيش جوّه لينك ولا زرار تحميل.
-class _UpdateCard extends StatelessWidget {
-  const _UpdateCard({this.onOpen});
-
-  final VoidCallback? onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-      child: InkWell(
-        onTap: onOpen,
-        borderRadius: BorderRadius.circular(SafiRadius.card),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(13, 10, 8, 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(SafiRadius.card),
-            gradient: LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              colors: [
-                SafiColors.gold.withValues(alpha: 0.15),
-                Colors.white.withValues(alpha: 0.03),
-              ],
-            ),
-            border: Border.all(color: SafiColors.gold.withValues(alpha: 0.30)),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: SafiColors.gold.withValues(alpha: 0.16),
-                ),
-                child: const Icon(Icons.arrow_circle_up_rounded,
-                    size: 15, color: SafiColors.gold),
-              ),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'تحديث جديد لصافي',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        color: SafiColors.text,
-                      ),
-                    ),
-                    SizedBox(height: 1),
-                    Text(
-                      'اضغط هنا للتنزيل من الإعدادات',
-                      style: TextStyle(fontSize: 10.5, color: SafiColors.muted),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// شرائح الإجراءات السريعة: بحث، يوتيوب، الموسيقى، المزيد.
 /// «المزيد» بيفتح يوتيوب جوّه التطبيق في متصفح داخلي.
 class _Tabs extends StatelessWidget {
@@ -541,8 +491,11 @@ class _ErrorBox extends StatelessWidget {
   }
 }
 
-/// بانر «فيه رابط في الحافظة». قاعد فوق خالص تحت العنوان، فبيبان من غير
-/// سكرول، وبما إنه جزء من التخطيط مش طبقة عايمة، مابيغطّيش خانة البحث.
+/// شريط «فيه رابط في الحافظة»: سطر واحد رفيع فوق خانة البحث بالظبط.
+///
+/// قبل كده كان بانر في وسط الصفحة، فالمستخدم كان بينزل يلزق ومايلاقيهوش.
+/// دلوقتي هو ملزوق في المكان اللي بيروح له، وبـ✕ يقفله، وبيفضل مقفول لحد
+/// ما ينسخ رابط جديد.
 class _ClipboardBanner extends StatelessWidget {
   const _ClipboardBanner({
     required this.url,
@@ -556,66 +509,59 @@ class _ClipboardBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
-        decoration: BoxDecoration(
-          color: SafiColors.gold.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(SafiRadius.small),
-          border: Border.all(color: SafiColors.gold.withValues(alpha: 0.45)),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.link_rounded, size: 16, color: SafiColors.gold),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'فيه رابط في الحافظة',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    url,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textDirection: TextDirection.ltr,
-                    style: SafiText.meta.copyWith(fontSize: 10.5),
-                  ),
-                ],
-              ),
+    return Container(
+      height: 36,
+      margin: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+      padding: const EdgeInsets.fromLTRB(10, 0, 2, 0),
+      decoration: BoxDecoration(
+        color: SafiColors.gold.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: SafiColors.gold.withValues(alpha: 0.30)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.link_rounded, size: 14, color: SafiColors.gold),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              url,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textDirection: TextDirection.ltr,
+              textAlign: TextAlign.right,
+              style: SafiText.meta.copyWith(fontSize: 11),
             ),
-            const SizedBox(width: 8),
-            InkWell(
-              onTap: onUse,
-              borderRadius: BorderRadius.circular(SafiRadius.chip),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                decoration: BoxDecoration(
-                  color: SafiColors.gold,
-                  borderRadius: BorderRadius.circular(SafiRadius.chip),
-                ),
-                child: const Text(
-                  'استخدمه',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF14100A),
-                  ),
+          ),
+          const SizedBox(width: 6),
+          InkWell(
+            onTap: onUse,
+            borderRadius: BorderRadius.circular(999),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: SafiColors.gold,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: const Text(
+                'استخدمه',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF14100A),
                 ),
               ),
             ),
-            IconButton(
-              onPressed: onDismiss,
-              icon: const Icon(Icons.close_rounded, size: 16, color: SafiColors.muted),
-              visualDensity: VisualDensity.compact,
-              tooltip: 'إغلاق',
+          ),
+          SizedBox(
+            width: 28,
+            height: 28,
+            child: InkWell(
+              onTap: onDismiss,
+              borderRadius: BorderRadius.circular(999),
+              child: const Icon(Icons.close_rounded, size: 15, color: SafiColors.muted),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

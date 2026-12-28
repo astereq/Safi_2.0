@@ -28,9 +28,14 @@ void main() {
       expect(watchPrepareLabel(140), 'بنجهّز الفيديو… 100٪');
     });
 
-    test('عنوان الصف بيقول إنه بيتجهّز الأول', () {
-      expect(watchRowLabel('720p', needsPrepare: true), contains('بيتجهّز الأول'));
-      expect(watchRowLabel('720p', needsPrepare: false), 'شاهد دلوقتي · 720p');
+    test('عنوان الصف كلام مش رقم، والجودة بتتكتب خفيفة على الجنب', () {
+      // رقمين لنفس الفيديو على شاشة واحدة بيتبانوا غلطة، فالعنوان بيقول
+      // الصف ده إيه، والرقم بيبقى في الجزء الهادي.
+      expect(watchRowTitle(picked: false), 'شاهد دلوقتي (أسرع جودة)');
+      expect(watchRowTitle(picked: false), isNot(contains('144p')));
+      expect(watchRowTitle(picked: true), 'شاهد دلوقتي');
+      expect(watchRowMeta('144p'), '144p · بدون تنزيل');
+      expect(watchRowMeta('144p', preparing: true), 'بيتجهّز');
     });
 
     test('جملة الفشل بترجّع للتنزيل', () {
@@ -72,9 +77,10 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    // مفيش صف «شاهد دلوقتي» القديم، وفيه صف تجهيز.
+    // مفيش صف «شاهد دلوقتي» القديم، وفيه صف تجهيز بيقول إنه أسرع جودة.
     expect(find.textContaining('شاهد دلوقتي'), findsOneWidget);
-    expect(find.textContaining('بيتجهّز الأول'), findsOneWidget);
+    expect(find.text('شاهد دلوقتي (أسرع جودة)'), findsOneWidget);
+    expect(find.text('1280p · بدون تنزيل'), findsOneWidget);
 
     await tester.tap(find.textContaining('شاهد دلوقتي'));
     await tester.pump();

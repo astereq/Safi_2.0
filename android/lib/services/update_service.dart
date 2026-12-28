@@ -20,6 +20,14 @@ class UpdateInfo {
 
 enum UpdateCheckStatus { idle, checking, upToDate, available, failed }
 
+/// كارت التحديث بيظهر إمتى؟
+///
+/// مرة واحدة في كل فتحة (يعني `alreadyShown` بتترجع false مع كل تشغيل)، وبس
+/// لما فيه نسخة أحدث فعلًا. لو التطبيق محدّث مابيظهرش خالص، ومابيتكررش في
+/// نفس الفتحة.
+bool shouldShowUpdatePrompt({required UpdateCheckStatus status, required bool alreadyShown}) =>
+    status == UpdateCheckStatus.available && !alreadyShown;
+
 class UpdateResult {
   const UpdateResult(this.status, {this.info, this.error});
 

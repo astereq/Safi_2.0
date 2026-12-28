@@ -1,4 +1,5 @@
 import '../services/subtitles.dart';
+import '../services/title_clean.dart';
 
 enum FormatKind { audio, video }
 
@@ -61,6 +62,7 @@ class MediaInfo {
     this.isDemo = false,
     this.limited = false,
     this.subtitles = const <SubtitleTrack>[],
+    this.captionsChecked = true,
   });
 
   final String title;
@@ -77,6 +79,14 @@ class MediaInfo {
 
   /// ترجمات الفيديو من نفس الاستخراج اللي جاب الجودات.
   final List<SubtitleTrack> subtitles;
+
+  /// إحنا متأكدين من قايمة الترجمات؟
+  ///
+  /// العميل اللي فاز بيرجّع أحيانًا بيانات من غير ترجمات، وبنبعت سؤال تاني
+  /// لعميل تاني. لحد ما يرد، `false` معناها «لسه بندوّر» مش «مفيش ترجمة» —
+  /// الفرق ده هو اللي كان بيخلي الشيت يقول «الفيديو ده مفيهوش ترجمة» لفيديو
+  /// عنده تسع لغات.
+  final bool captionsChecked;
 }
 
 /// دمج حدث تحديث الجودات في بيانات الفيديو المعروضة.
@@ -359,19 +369,24 @@ class SearchResult {
 
   factory SearchResult.fromMap(Map<String, dynamic> map) {
     final id = (map['id'] as String?) ?? '';
+    final uploader = (map['uploader'] as String?) ?? '';
+    final duration = (map['duration'] as num?)?.toInt();
     return SearchResult(
       id: id,
-      title: (map['title'] as String?)?.trim().isNotEmpty == true
-          ? map['title'] as String
-          : 'بدون عنوان',
+      // نفس التنضيف بتاع الفحص: نتايج البحث بتيجي من نفس المحرك.
+      title: cleanMediaTitle(
+        map['title'] as String?,
+        uploader: uploader,
+        durationSeconds: duration ?? 0,
+      ),
       url: (map['url'] as String?)?.trim().isNotEmpty == true
           ? map['url'] as String
           : 'https://www.youtube.com/watch?v=$id',
       thumbnailUrl: (map['thumbnail'] as String?)?.trim().isNotEmpty == true
           ? map['thumbnail'] as String
           : 'https://i.ytimg.com/vi/$id/mqdefault.jpg',
-      durationSeconds: (map['duration'] as num?)?.toInt(),
-      uploader: (map['uploader'] as String?) ?? '',
+      durationSeconds: duration,
+      uploader: uploader,
       viewCount: (map['viewCount'] as num?)?.toInt(),
     );
   }

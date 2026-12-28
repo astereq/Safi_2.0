@@ -131,6 +131,63 @@ YoutubeTarget parseYoutubeTarget(String raw) {
   return YoutubeTarget.channel('https://www.youtube.com/$handlePath/videos');
 }
 
+/// معرّف الفيديو في لينك يوتيوب، أو null لو اللينك مش فيديو يوتيوب.
+///
+/// كل أشكال اللينك اللي يوتيوب بيطلعها بترجع نفس المعرّف: لينك المشاركة
+/// (`youtu.be/ID`)، ولينك المشاهدة (`watch?v=ID`)، والقصير (`shorts/ID`)،
+/// والمضمّن (`embed/ID`)، والبث (`live/ID`)، وحتى لو اللينك جاي بباراميترات
+/// زيادة زي `si=` أو `t=` أو `feature=share`.
+String? youtubeVideoId(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty) return null;
+  var uri = Uri.tryParse(text);
+  if (uri == null || uri.host.isEmpty) {
+    if (!text.contains('://')) uri = Uri.tryParse('https://$text');
+    if (uri == null || uri.host.isEmpty) return null;
+  }
+  final host = uri.host.toLowerCase().replaceFirst('www.', '').replaceFirst('m.', '');
+  final segments = uri.pathSegments.where((part) => part.isNotEmpty).toList();
+  if (host == 'youtu.be') {
+    return segments.isEmpty ? null : _cleanVideoId(segments.first);
+  }
+  const youtubeHosts = {'youtube.com', 'music.youtube.com', 'youtube-nocookie.com'};
+  if (!youtubeHosts.contains(host)) return null;
+  final query = uri.queryParameters['v'];
+  if (query != null && query.trim().isNotEmpty) return _cleanVideoId(query);
+  if (segments.length >= 2) {
+    const prefixed = {'shorts', 'embed', 'live', 'v', 'e'};
+    if (prefixed.contains(segments.first)) return _cleanVideoId(segments[1]);
+  }
+  return null;
+}
+
+String? _cleanVideoId(String raw) {
+  final id = raw.trim();
+  // معرّفات يوتيوب 11 حرف من A-Z a-z 0-9 - _ والشرطة السفلية.
+  if (!RegExp(r'^[A-Za-z0-9_-]{6,20}$').hasMatch(id)) return null;
+  return id;
+}
+
+/// اللينك اللي بنبعته للمحرك: شكل واحد ثابت لكل فيديو يوتيوب.
+///
+/// كده الكاش في الكوتلن كمان بيشوف نفس المفتاح، والمحرك مايتسألش عن نفس
+/// الفيديو مرتين بأشكال مختلفة.
+String probeTargetUrl(String url) {
+  final id = youtubeVideoId(url);
+  if (id != null) return 'https://www.youtube.com/watch?v=$id';
+  return url.trim();
+}
+
+/// مفتاح كاش الفحص: معرّف الفيديو لو يوتيوب، وإلا الرابط زي ما هو.
+///
+/// الفايدة: نفس الفيديو بيتفتح مرة واحدة بس من المحرك، سواء المستخدم لزق
+/// لينك المشاركة ولا لينك المشاهدة ولا فتحه من تاب التنزيل.
+String probeCacheKey(String url) {
+  final id = youtubeVideoId(url);
+  if (id != null) return 'yt:$id';
+  return 'url:${url.trim()}';
+}
+
 /// معرّف قائمة الرفع لقناة: نفس المعرّف بس أول حرفين `UC` بيبقوا `UU`.
 ///
 /// يوتيوب بيستخدم نفس الـ 22 حرف، والتغيير ده هو اللي بيخلي yt-dlp يشوف

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -6,9 +8,13 @@ import '../models/models.dart';
 import '../screens/player_screen.dart';
 import '../services/download_options.dart';
 import '../services/subtitles.dart';
+import '../services/title_clean.dart';
 import '../services/watch_prepare.dart';
 import '../services/ytdlp_service.dart';
 import '../theme/app_theme.dart';
+import 'safi_toggle.dart';
+import 'sheet_skeleton.dart';
+import 'subtitle_check_overlay.dart';
 
 /// شيت اختيار الجودة، بأسلوب «زجاج».
 ///
@@ -26,6 +32,8 @@ Future<void> showFormatSheet({
   Future<String> Function(FormatOption option, void Function(double percent) onProgress)?
       onPrepareWatch,
   ValueListenable<MediaInfo?>? mediaNotifier,
+  /// الاستخراج لسه شغّال: بنعرض هيكل متحرك بدل ما الشيت يبقى فاضي.
+  bool loading = false,
 }) {
   // القوايم بتتحسب جوّه الباني كل مرة، عشان تحديث الجودات اللي بيوصل من
   // المحرك يغيّر اللي معروض على طول والشيت مفتوح.
@@ -39,13 +47,38 @@ Future<void> showFormatSheet({
 
   // خيارات إضافية بتتبني في دوال نقية في download_options.dart.
   bool trimOpen = false;
-  // الترجمة اللي المستخدم اختارها مع التنزيل. null = بدون.
-  bool subtitleOpen = false;
+  // الترجمة: مفتاح في الشيت، مقفول افتراضيًا. القايمة بتتبني من اللي الفيديو
+  // عنده فعلًا، وبتوصل مع الفحص نفسه أو مع حدث التحديث بعده.
+  bool subtitleOn = false;
   SubtitleTrack? subtitleChoice;
+  // لسه بندوّر على ترجمة؟ البلوك المموّه ظاهر في نص الشاشة لحد ما الإجابة
+  // توصل، وبعدها بيقفل لوحده.
+  bool checkingSubtitles = false;
+  OverlayEntry? checkEntry;
+  // استنينا الترجمات ووصلت متأخرة: بنقول للمستخدم بدل ما نفضل بندور.
+  bool captionsTimedOut = false;
+  Timer? captionsTimer;
+  // مفتاح الترجمة: لما يتفتح بنزوّد الشيت لمكانه، فاللغات تبان تحته على طول
+  // بدل ما يفضل المستخدم يدوّر عليها بسكرول.
+  final switchKey = GlobalKey();
+  // القايمة أطول من الشيت، والسكرول بيسيب صف مقصوص على الحد. عشان مايبقاش
+  // شكل قايمة مكسورة، بنخفّف الحد بحجاب ناعم أول ما يبقى فيه حاجة مستخبية.
+  final scrollController = ScrollController();
+  bool fadeTop = false;
+  bool fadeBottom = false;
+  bool scrollHooked = false;
   // فيديوهات يوتيوب بترجّع أحيانًا ١٦٠ لغة تلقائية. بنعرض أول ١٢ بس
   // وورا زرار «كل اللغات»، عشان الشيت مايبقاش لستة مالهاش آخر.
   bool subtitleAll = false;
   const int subtitleShown = 12;
+  // جودات الفيديو: الأعلى بس في الأول، والباقي ورا «جودات أقل». السبب إن
+  // قايمة طويلة بتخلي الخيار المختار (اللي الزرار بيقول عليه) برّه الشاشة،
+  // فيبان كأن الصفوف بتقول حاجة والزرار بيقول حاجة تانية.
+  bool videoAll = false;
+  const int videoShown = 4;
+  // المستخدم اختار جودة بنفسه (دوس على صف)؟ ساعتها صف المشاهدة بيمشي على
+  // اختياره، بدل ما يختار هو أسرع جودة لوحده.
+  bool picked = false;
   // حالة التجهيز للمشاهدة: بيتجهّز دلوقتي، نسبته، وخطأه لو فشل.
   bool preparing = false;
   double? preparePercent;
@@ -53,8 +86,124 @@ Future<void> showFormatSheet({
   final fromController = TextEditingController();
   final toController = TextEditingController();
 
-  void onMediaChanged() => refresh?.call(() {});
+  /// بلوك البحث عن ترجمة: مموّه في نص الشاشة فوق الشيت، وبيتقفل لوحده.
+  void _showCheck(BuildContext host) {
+    if (checkEntry != null) return;
+    checkEntry = OverlayEntry(builder: (_) => const SubtitleCheckOverlay());
+    Overlay.of(host, rootOverlay: true).insert(checkEntry!);
+  }
+
+  void _hideCheck() {
+    final entry = checkEntry;
+    checkEntry = null;
+    entry?.remove();
+  }
+
+  /// بنزوّد الشيت لمكان المفتاح، فاللغات تبان تحته على طول.
+  void _scrollToSwitch() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final anchor = switchKey.currentContext;
+      if (anchor == null) return;
+      Scrollable.ensureVisible(
+        anchor,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  /// فتح/قفل الترجمة. اللغات لو معروفة بتظهر على طول؛ ولو لسه بندوّر بيفتح
+  /// بلوك مموّه ويقفل لوحده أول ما الإجابة توصل.
+  void _setSubtitles(bool value, BuildContext sheetContext) {
+    final live = mediaNotifier?.value ?? media;
+    final known = usableSubtitleTracks(live.subtitles);
+    captionsTimer?.cancel();
+    captionsTimer = null;
+    if (!value) {
+      _hideCheck();
+      refresh?.call(() {
+        subtitleOn = false;
+        checkingSubtitles = false;
+        captionsTimedOut = false;
+        subtitleChoice = null;
+      });
+      return;
+    }
+    // الفحص خلص ومارجّعش حاجة: مفيش استنظار، الشيت بيقولها على طول.
+    final needCheck = known.isEmpty && !live.captionsChecked;
+    refresh?.call(() {
+      subtitleOn = true;
+      captionsTimedOut = false;
+      checkingSubtitles = needCheck;
+      subtitleChoice = known.isNotEmpty ? known.first : null;
+    });
+    if (needCheck) {
+      _showCheck(sheetContext);
+      captionsTimer = Timer(const Duration(seconds: 25), () {
+        _hideCheck();
+        refresh?.call(() {
+          checkingSubtitles = false;
+          captionsTimedOut = true;
+        });
+      });
+    }
+    _scrollToSwitch();
+  }
+
+  void onMediaChanged() {
+    final live = mediaNotifier?.value;
+    if (checkingSubtitles && live != null) {
+      final known = usableSubtitleTracks(live.subtitles);
+      if (known.isNotEmpty || live.captionsChecked) {
+        captionsTimer?.cancel();
+        captionsTimer = null;
+        _hideCheck();
+        refresh?.call(() {
+          checkingSubtitles = false;
+          if (known.isNotEmpty && subtitleChoice == null) subtitleChoice = known.first;
+        });
+        return;
+      }
+    }
+    refresh?.call(() {});
+  }
   mediaNotifier?.addListener(onMediaChanged);
+
+  /// بيحدّث حجاب الحدود: فوق لو فيه حاجة فوق، وتحت لو فيه حاجة تحت.
+  void _syncFades() {
+    if (!scrollController.hasClients) return;
+    final position = scrollController.position;
+    final top = position.pixels > 2;
+    final bottom = position.pixels < position.maxScrollExtent - 2;
+    if (top == fadeTop && bottom == fadeBottom) return;
+    refresh?.call(() {
+      fadeTop = top;
+      fadeBottom = bottom;
+    });
+  }
+
+  /// حجاب ناعم على حدود القايمة: الصف اللي على الحرف بيتلاشى بدل ما يبان
+  /// مقصوص نصّه.
+  Widget _fadedScroll(Widget child) {
+    // دايمًا بنلفّ القايمة بنفس الشكل، حتى لو مفيش حجاب دلوقتي: تغيير شكل
+    // الشجرة بيخلق SingleChildScrollView جديد، والسكرول بيرجع لأول القايمة.
+    return ShaderMask(
+      shaderCallback: (rect) => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[
+          Colors.white.withValues(alpha: fadeTop ? 0.0 : 1.0),
+          Colors.white,
+          Colors.white,
+          Colors.white.withValues(alpha: fadeBottom ? 0.0 : 1.0),
+          Colors.white.withValues(alpha: fadeBottom ? 0.0 : 1.0),
+        ],
+        stops: const <double>[0.0, 0.08, 0.80, 0.88, 1.0],
+      ).createShader(rect),
+      blendMode: BlendMode.dstIn,
+      child: child,
+    );
+  }
 
   return showModalBottomSheet<void>(
     context: context,
@@ -70,6 +219,13 @@ Future<void> showFormatSheet({
       return StatefulBuilder(
         builder: (context, setSheetState) {
           refresh = setSheetState;
+          if (!scrollHooked) {
+            scrollHooked = true;
+            scrollController.addListener(_syncFades);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (scrollController.hasClients) _syncFades();
+            });
+          }
           final live = mediaNotifier?.value ?? media;
           audio = live.formats.where((f) => f.kind == FormatKind.audio).toList();
           video = live.formats.where((f) => f.kind == FormatKind.video).toList();
@@ -91,6 +247,12 @@ Future<void> showFormatSheet({
           // الستريم اللي جواه صوت هو الوحيد اللي يتشغّل لوحده. لو مفيش،
           // الصف مايظهرش خالص بدل ما يظهر زرار مايعملش حاجة.
           final playable = video.where((f) => f.hasAudio && (f.playUrl ?? '').isNotEmpty).firstOrNull;
+          // نفس المصدر اللي هيشتغل فعلًا لما يدوس الصف: بنسمّي جودته في
+          // الصف نفسه بدل «جودة أقل» المبهمة.
+          final watchSource = watchSourceFor(video);
+          final watchTarget = picked && selected != null && selected!.kind == FormatKind.video
+              ? selected
+              : watchSource;
           final trimError = trimProblem(
             fromController.text,
             toController.text,
@@ -104,6 +266,16 @@ Future<void> showFormatSheet({
                   ? '${fromController.text.trim()} إلى ${toController.text.trim()}'
                   : 'ناقص');
           final shown = tab == FormatKind.audio ? audio : video;
+          // المختار لازم يبقى ظاهر دايمًا، حتى لو برّه أول كام صف.
+          final head = videoAll ? shown : shown.take(videoShown).toList();
+          final visible = <FormatOption>[
+            ...head,
+            if (selected != null && !head.any((option) => option.id == selected!.id)) selected!,
+          ];
+          final moreCount = shown.length - head.length;
+          final pending = loading && live.formats.isEmpty;
+          // اللغات الحقيقية للفيديو ده بس.
+          final tracks = usableSubtitleTracks(live.subtitles);
 
           return Container(
             decoration: BoxDecoration(
@@ -119,7 +291,7 @@ Future<void> showFormatSheet({
               top: false,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxHeight: MediaQuery.of(context).size.height * 0.86,
+                  maxHeight: MediaQuery.of(context).size.height * 0.94,
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -139,10 +311,10 @@ Future<void> showFormatSheet({
                       child: Row(
                         children: [
                           Container(
-                            width: 64,
-                            height: 42,
+                            width: 56,
+                            height: 36,
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(SafiRadius.small),
+                              borderRadius: BorderRadius.circular(10),
                               gradient: const RadialGradient(
                                 center: Alignment(-0.6, -0.6),
                                 radius: 1.3,
@@ -150,15 +322,18 @@ Future<void> showFormatSheet({
                               ),
                             ),
                             child: const Icon(Icons.play_arrow_rounded,
-                                size: 22, color: Colors.white70),
+                                size: 20, color: Colors.white70),
                           ),
-                          const SizedBox(width: 11),
+                          const SizedBox(width: 12),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
                                   media.title,
+                                  // عنوان لاتيني في واجهة عربية: من غير
+                                  // الاتجاه الصح النقط بتبان في أول السطر.
+                                  textDirection: directionForTitle(media.title),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: SafiText.cardTitle,
@@ -180,6 +355,10 @@ Future<void> showFormatSheet({
                         ],
                       ),
                     ),
+                    // لسه بنجهّز: هيكل متحرك بدل شيت فاضي، وبنفس مقاسات
+                    // الصفوف الحقيقية عشان مفيش قفزة لما البيانات توصل.
+                    if (pending) const SheetSkeleton(),
+                    if (!pending) ...[
                     if (hasBoth)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -187,6 +366,9 @@ Future<void> showFormatSheet({
                           audio: tab == FormatKind.audio,
                           onChanged: (isAudio) => setSheetState(() {
                             tab = isAudio ? FormatKind.audio : FormatKind.video;
+                            // تغيير التاب مش اختيار جودة، فصف المشاهدة بيرجع
+                            // لأسرع جودة بدل ما يورث اختيار قديم.
+                            picked = false;
                             final list = isAudio ? audio : video;
                             // اختيار افتراضي لأول خيار في التاب اللي اتفتح،
                             // عشان زرار التأكيد مايبقاش فاضي.
@@ -197,7 +379,7 @@ Future<void> showFormatSheet({
                           }),
                         ),
                       ),
-                    if (playable == null && onPrepareWatch != null)
+                    if (playable == null && onPrepareWatch != null && watchTarget != null)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                         child: Column(
@@ -208,14 +390,9 @@ Future<void> showFormatSheet({
                               onTap: preparing
                                   ? null
                                   : () async {
-                                      // أقصى جودة من غير صوت هي اللي بتتدمج
-                                      // مع الصوت، عشان التجهيز يبقى أسرع.
-                                      final videoOnly = video.where((f) => !f.hasAudio).toList()
-                                        ..sort((a, b) => (a.height ?? 0).compareTo(b.height ?? 0));
-                                      final source = videoOnly.isNotEmpty
-                                          ? videoOnly.first
-                                          : (video.isNotEmpty ? video.first : null);
-                                      if (source == null) return;
+                                      // نفس قاعدة كارت الفيديو: أصغر جودة من
+                                      // غير صوت = أسرع تجهيز.
+                                      final source = watchTarget;
                                       setSheetState(() {
                                         preparing = true;
                                         preparePercent = null;
@@ -257,27 +434,30 @@ Future<void> showFormatSheet({
                                       }
                                     },
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                                 decoration: BoxDecoration(
-                                  color: SafiColors.gold.withValues(alpha: 0.12),
+                                  color: SafiColors.gold.withValues(alpha: 0.09),
                                   borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(color: SafiColors.gold),
                                 ),
                                 child: Row(
                                   children: [
-                                    const Icon(Icons.play_circle_outline, size: 18, color: SafiColors.gold),
-                                    const SizedBox(width: 8),
+                                    const Icon(Icons.play_circle_outline, size: 19, color: SafiColors.gold),
+                                    const SizedBox(width: 9),
                                     Expanded(
                                       child: Text(
                                         preparing
                                             ? watchPrepareLabel(preparePercent)
-                                            : watchRowLabel('جودة أقل', needsPrepare: true),
-                                        style: SafiText.label.copyWith(color: SafiColors.gold),
+                                            : watchRowTitle(picked: picked),
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: SafiColors.gold,
+                                        ),
                                       ),
                                     ),
                                     Text(
-                                      preparing ? 'بيتجهّز' : 'بدون تنزيل',
-                                      style: SafiText.meta,
+                                      watchRowMeta(watchTarget.label, preparing: preparing),
+                                      style: SafiText.meta.copyWith(fontSize: 11),
                                     ),
                                   ],
                                 ),
@@ -322,39 +502,57 @@ Future<void> showFormatSheet({
                             );
                           },
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                             decoration: BoxDecoration(
-                              color: SafiColors.gold.withValues(alpha: 0.12),
+                              color: SafiColors.gold.withValues(alpha: 0.09),
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: SafiColors.gold),
                             ),
                             child: Row(
                               children: [
-                                const Icon(Icons.play_circle_outline, size: 18, color: SafiColors.gold),
-                                const SizedBox(width: 8),
+                                const Icon(Icons.play_circle_outline, size: 19, color: SafiColors.gold),
+                                const SizedBox(width: 9),
                                 Expanded(
                                   child: Text(
-                                    'شاهد دلوقتي · ${playable.label}',
-                                    style: SafiText.label.copyWith(color: SafiColors.gold),
+                                    'شاهد دلوقتي',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: SafiColors.gold,
+                                    ),
                                   ),
                                 ),
-                                Text('بدون تنزيل', style: SafiText.meta),
+                                Text(
+                                  watchRowMeta(playable.label),
+                                  style: SafiText.meta.copyWith(fontSize: 11),
+                                ),
                               ],
                             ),
                           ),
                         ),
                       ),
                     Flexible(
-                      child: SingleChildScrollView(
+                      child: _fadedScroll(
+                        SingleChildScrollView(
+                        controller: scrollController,
                         padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            for (final option in shown)
+                            for (final option in visible)
                               _OptionRow(
                                 option: option,
                                 selected: option.id == selected?.id,
-                                onTap: () => setSheetState(() => selected = option),
+                                onTap: () => setSheetState(() {
+                                  selected = option;
+                                  picked = option.kind == FormatKind.video;
+                                }),
+                              ),
+                            if (shown.length > videoShown)
+                              _ExpandRow(
+                                open: videoAll,
+                                title: 'جودات أقل',
+                                value: videoAll ? 'أقل' : '$moreCount جودة',
+                                onTap: () => setSheetState(() => videoAll = !videoAll),
                               ),
                             if (shown.isEmpty)
                               Padding(
@@ -367,36 +565,44 @@ Future<void> showFormatSheet({
                                   style: SafiText.meta,
                                 ),
                               ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 10),
                             Padding(
-                              padding: const EdgeInsets.only(bottom: 2),
+                              padding: const EdgeInsets.only(bottom: 3, right: 2),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.folder_outlined, size: 13, color: SafiColors.muted),
-                                  const SizedBox(width: 6),
+                                  Icon(Icons.folder_outlined,
+                                      size: 12, color: SafiColors.muted.withValues(alpha: 0.7)),
+                                  const SizedBox(width: 7),
                                   Expanded(
                                     child: Text(
                                       'الفيديو: ${shortenFolder(folders.video)}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: SafiText.meta.copyWith(fontSize: 10.5),
+                                      style: SafiText.meta.copyWith(
+                                        fontSize: 10.5,
+                                        color: SafiColors.muted.withValues(alpha: 0.75),
+                                      ),
                                     ),
                                   ),
                                 ],
                               ),
                             ),
                             Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
+                              padding: const EdgeInsets.only(bottom: 8, right: 2),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.folder_outlined, size: 13, color: SafiColors.muted),
-                                  const SizedBox(width: 6),
+                                  Icon(Icons.folder_outlined,
+                                      size: 12, color: SafiColors.muted.withValues(alpha: 0.7)),
+                                  const SizedBox(width: 7),
                                   Expanded(
                                     child: Text(
                                       'الصوت: ${shortenFolder(folders.audio)}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: SafiText.meta.copyWith(fontSize: 10.5),
+                                      style: SafiText.meta.copyWith(
+                                        fontSize: 10.5,
+                                        color: SafiColors.muted.withValues(alpha: 0.75),
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -409,34 +615,26 @@ Future<void> showFormatSheet({
                               ),
                               const SizedBox(height: 6),
                             ],
-                            const _Divider(),
-                            const _Divider(),
-                            _ExpandRow(
-                              open: subtitleOpen,
-                              title: 'الترجمة',
-                              value: subtitleChoice?.label ?? 'بدون',
-                              onTap: () => setSheetState(() => subtitleOpen = !subtitleOpen),
+                            const _Hairline(),
+                            _SubtitleSwitchRow(
+                              key: switchKey,
+                              on: subtitleOn,
+                              onChanged: (value) => _setSubtitles(value, context),
                             ),
-                            if (subtitleOpen) ...[
-                              if (live.subtitles.isEmpty)
+                            if (subtitleOn && !checkingSubtitles)
+                              if (tracks.isEmpty)
                                 Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 8),
+                                  padding: const EdgeInsets.fromLTRB(2, 2, 2, 10),
                                   child: Text(
-                                    'الفيديو ده مفيهوش ترجمة.',
-                                    style: SafiText.meta,
+                                    captionsTimedOut
+                                        ? 'ماعرفتش أجيب الترجمات دلوقتي. اقفل الشيت وافتحه تاني.'
+                                        : 'مفيش ترجمة في الفيديو ده.',
+                                    style: SafiText.meta.copyWith(fontSize: 11.5),
                                   ),
                                 )
                               else ...[
-                                _SubtitleChoice(
-                                  label: 'بدون',
-                                  selected: subtitleChoice == null,
-                                  onTap: () => setSheetState(() {
-                                    subtitleChoice = null;
-                                    subtitleOpen = false;
-                                  }),
-                                ),
                                 for (final track in _visibleTracks(
-                                  live.subtitles,
+                                  tracks,
                                   all: subtitleAll,
                                   limit: subtitleShown,
                                   chosen: subtitleChoice,
@@ -444,20 +642,16 @@ Future<void> showFormatSheet({
                                   _SubtitleChoice(
                                     label: track.label,
                                     selected: subtitleChoice?.code == track.code,
-                                    onTap: () => setSheetState(() {
-                                      subtitleChoice = track;
-                                      subtitleOpen = false;
-                                    }),
+                                    onTap: () => setSheetState(() => subtitleChoice = track),
                                   ),
-                                if (!subtitleAll && live.subtitles.length > subtitleShown)
+                                if (!subtitleAll && tracks.length > subtitleShown)
                                   _SubtitleChoice(
-                                    label: 'كل اللغات (${live.subtitles.length})',
+                                    label: 'كل اللغات (${tracks.length})',
                                     selected: false,
                                     onTap: () => setSheetState(() => subtitleAll = true),
                                   ),
+                                const SizedBox(height: 4),
                               ],
-                              const SizedBox(height: 4),
-                            ],
                             _ExpandRow(
                               open: trimOpen,
                               title: 'جزء محدد من الفيديو',
@@ -496,10 +690,13 @@ Future<void> showFormatSheet({
                             ],
                           ],
                         ),
+                        ),
                       ),
                     ),
+                    ],
+                    if (!pending)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                       child: _ConfirmButton(
                         option: selected,
                         onTap: selected == null || trimError != null
@@ -524,6 +721,9 @@ Future<void> showFormatSheet({
       );
     },
   ).whenComplete(() {
+    captionsTimer?.cancel();
+    _hideCheck();
+    scrollController.dispose();
     mediaNotifier?.removeListener(onMediaChanged);
     fromController.dispose();
     toController.dispose();
@@ -531,6 +731,7 @@ Future<void> showFormatSheet({
 }
 
 /// مفتاح فيديو / صوت.
+/// مفتاح فيديو / صوت: حاجة واحدة ناعمة في النص، من غير برواز.
 class _ModeSwitch extends StatelessWidget {
   const _ModeSwitch({required this.audio, required this.onChanged});
 
@@ -541,11 +742,10 @@ class _ModeSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: 40,
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(SafiRadius.chip),
-        border: Border.all(color: SafiColors.edge),
+        color: Colors.white.withValues(alpha: 0.035),
+        borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
         children: [
@@ -571,6 +771,7 @@ class _ModeSwitch extends StatelessWidget {
   }
 }
 
+
 class _ModeTab extends StatelessWidget {
   const _ModeTab({
     required this.label,
@@ -592,9 +793,8 @@ class _ModeTab extends StatelessWidget {
       child: Container(
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: active ? SafiColors.gold.withValues(alpha: 0.18) : Colors.transparent,
-          borderRadius: BorderRadius.circular(SafiRadius.chip),
-          border: active ? Border.all(color: SafiColors.gold.withValues(alpha: 0.5)) : null,
+          color: active ? SafiColors.gold.withValues(alpha: 0.14) : Colors.transparent,
+          borderRadius: BorderRadius.circular(11),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -605,7 +805,7 @@ class _ModeTab extends StatelessWidget {
               label,
               style: TextStyle(
                 fontSize: 12,
-                fontWeight: FontWeight.w800,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
                 color: active ? SafiColors.gold : SafiColors.muted,
               ),
             ),
@@ -616,7 +816,13 @@ class _ModeTab extends StatelessWidget {
   }
 }
 
+
 /// صف خيار واحد: هو إيه، وحجمه المتوقع، والخيار المختار معلّم بدايرة ذهب.
+/// صف خيار واحد: الاسم واضح، والتفاصيل (الحجم والكوديك) خفيفة تحته.
+///
+/// المختار بيتعرف من غير صندوق دهب مليان: شريط دهب رفيع على حرف الصف،
+/// والاسم نفسه دهب، وعلامة صح صغيرة في الآخر. الباقي بيسيب الشيت مفتوح
+/// ونضيف.
 class _OptionRow extends StatelessWidget {
   const _OptionRow({required this.option, required this.selected, required this.onTap});
 
@@ -626,39 +832,27 @@ class _OptionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = option.sizeBytes;
+    // التفاصيل من غير اسم الجودة في أولها (الاسم مكتوب فوقها أصلًا).
+    final detail = option.sub.startsWith(option.label)
+        ? option.sub.substring(option.label.length).replaceFirst(RegExp(r'^\s*·\s*'), '')
+        : option.sub;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(SafiRadius.small),
+      borderRadius: BorderRadius.circular(8),
       child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+        margin: const EdgeInsets.only(bottom: 2),
+        padding: const EdgeInsets.fromLTRB(10, 13, 12, 13),
         decoration: BoxDecoration(
-          color: selected ? SafiColors.gold.withValues(alpha: 0.12) : Colors.white.withValues(alpha: 0.045),
-          borderRadius: BorderRadius.circular(SafiRadius.small),
-          border: Border.all(
-            color: selected ? SafiColors.gold.withValues(alpha: 0.55) : SafiColors.edge,
-            width: selected ? 1.4 : 1,
+          borderRadius: BorderRadius.circular(8),
+          border: BorderDirectional(
+            start: BorderSide(
+              color: selected ? SafiColors.gold : Colors.transparent,
+              width: 3,
+            ),
           ),
         ),
         child: Row(
           children: [
-            Container(
-              width: 20,
-              height: 20,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: selected ? SafiColors.gold : Colors.transparent,
-                border: Border.all(
-                  color: selected ? SafiColors.gold : SafiColors.muted.withValues(alpha: 0.6),
-                  width: 1.5,
-                ),
-              ),
-              child: selected
-                  ? const Icon(Icons.check_rounded, size: 13, color: Color(0xFF14100A))
-                  : null,
-            ),
-            const SizedBox(width: 11),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -666,27 +860,31 @@ class _OptionRow extends StatelessWidget {
                   Text(
                     option.label,
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 14.5,
                       fontWeight: FontWeight.w800,
                       color: selected ? SafiColors.gold : SafiColors.text,
                     ),
                   ),
-                  if (option.sub.isNotEmpty) ...[
+                  if (detail.isNotEmpty) ...[
                     const SizedBox(height: 3),
-                    Text(option.sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: SafiText.meta),
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: SafiColors.muted.withValues(alpha: selected ? 0.95 : 0.8),
+                      ),
+                    ),
                   ],
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            Text(
-              size != null && size > 0 ? formatBytes(size) : 'الحجم غير معروف',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: selected ? SafiColors.gold : SafiColors.muted,
-              ),
-            ),
+            if (selected) ...[
+              const SizedBox(width: 8),
+              const Icon(Icons.check_rounded, size: 17, color: SafiColors.gold),
+            ],
           ],
         ),
       ),
@@ -694,7 +892,9 @@ class _OptionRow extends StatelessWidget {
   }
 }
 
+
 /// زرار التأكيد: بيقول الخيار والحجم قبل ما تنزّل.
+/// زرار التأكيد: الخيار والحجم قبل ما تنزّل. أقوى عنصر في الشيت، لوحده.
 class _ConfirmButton extends StatelessWidget {
   const _ConfirmButton({required this.option, required this.onTap});
 
@@ -706,16 +906,16 @@ class _ConfirmButton extends StatelessWidget {
     final enabled = onTap != null;
     final label = option == null
         ? 'تنزيل'
-        : 'تنزيل · ${option!.label}${option!.sizeBytes != null && option!.sizeBytes! > 0 ? ' · ${formatBytes(option!.sizeBytes)}' : ''}';
+        : 'تنزيل · ${option!.label}${option!.sizeBytes != null && option!.sizeBytes! > 0 ? ' · ${formatBytes(option!.sizeBytes!)}' : ''}';
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(SafiRadius.small),
+      borderRadius: BorderRadius.circular(16),
       child: Container(
-        height: 48,
+        height: 52,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: enabled ? SafiColors.gold : SafiColors.gold.withValues(alpha: 0.28),
-          borderRadius: BorderRadius.circular(SafiRadius.small),
+          color: enabled ? SafiColors.gold : SafiColors.gold.withValues(alpha: 0.26),
+          borderRadius: BorderRadius.circular(16),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -729,7 +929,7 @@ class _ConfirmButton extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 14,
                   fontWeight: FontWeight.w800,
                   color: enabled ? const Color(0xFF14100A) : const Color(0x9914100A),
                 ),
@@ -742,16 +942,20 @@ class _ConfirmButton extends StatelessWidget {
   }
 }
 
-class _Divider extends StatelessWidget {
-  const _Divider();
+
+/// خط شعرة واحد بين الجودات وإعدادات الشيت.
+class _Hairline extends StatelessWidget {
+  const _Hairline();
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Container(height: 1, color: Colors.white.withValues(alpha: 0.06)),
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Container(height: 1, color: Colors.white.withValues(alpha: 0.05)),
       );
 }
 
+
+/// سطر قابل للفتح (الترجمة، الجزء المحدد): عنوان هادي وقيمة على الشمال.
 class _ExpandRow extends StatelessWidget {
   const _ExpandRow({
     required this.open,
@@ -769,24 +973,35 @@ class _ExpandRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(SafiRadius.small),
+      borderRadius: BorderRadius.circular(10),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
         child: Row(
           children: [
-            Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                size: 18, color: SafiColors.muted),
-            const SizedBox(width: 6),
             Expanded(
-              child: Text(title, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: SafiColors.text.withValues(alpha: 0.92),
+                ),
+              ),
             ),
-            Text(value, style: SafiText.meta),
+            Text(value, style: SafiText.meta.copyWith(fontSize: 11.5)),
+            const SizedBox(width: 6),
+            Icon(
+              open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+              size: 17,
+              color: SafiColors.muted.withValues(alpha: 0.8),
+            ),
           ],
         ),
       ),
     );
   }
 }
+
 
 
 /// حقل وقت بصيغة mm:ss.
@@ -839,6 +1054,48 @@ class _TimeField extends StatelessWidget {
 }
 
 /// اختيار ترجمة واحدة في شيت الجودة: نفس شكل صفوف الخيارات.
+/// بلوك الانتظار: المحرك بيسأل عن الترجمات، وبنقول للمستخدم إننا شغالين.
+/// صف الترجمة في الشيت: سؤال، ومفتاح، ومقفول افتراضيًا.
+class _SubtitleSwitchRow extends StatelessWidget {
+  const _SubtitleSwitchRow({super.key, required this.on, required this.onChanged});
+
+  final bool on;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 8, 2, 8),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            Icons.subtitles_outlined,
+            size: 16,
+            color: on ? SafiColors.gold : SafiColors.muted,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              'عاوز الفيديو مترجم؟',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: on ? SafiColors.text : SafiColors.muted,
+              ),
+            ),
+          ),
+          SafiToggle(
+            on: on,
+            onChanged: onChanged,
+            semanticKey: const ValueKey<String>('subtitle-switch'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// اختيار ترجمة واحدة: صف هادي، المختار بس هو اللي دهب.
 class _SubtitleChoice extends StatelessWidget {
   const _SubtitleChoice({required this.label, required this.selected, required this.onTap});
 
@@ -850,17 +1107,17 @@ class _SubtitleChoice extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(SafiRadius.small),
+      borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
         child: Row(
           children: [
             Icon(
               selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
-              size: 17,
-              color: selected ? SafiColors.gold : SafiColors.muted,
+              size: 16,
+              color: selected ? SafiColors.gold : SafiColors.muted.withValues(alpha: 0.7),
             ),
-            const SizedBox(width: 9),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 label,
@@ -868,8 +1125,8 @@ class _SubtitleChoice extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12.5,
-                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                  color: selected ? SafiColors.text : SafiColors.muted,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? SafiColors.gold : SafiColors.text.withValues(alpha: 0.85),
                 ),
               ),
             ),
@@ -879,6 +1136,7 @@ class _SubtitleChoice extends StatelessWidget {
     );
   }
 }
+
 
 /// اللغات اللي بتتعرض في الشيت: أول `limit`، ومعاها الاختيار الحالي لو كان
 /// برّه الأول، عشان اللي اختار لغة مايلاقيهاش ضاعت.

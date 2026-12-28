@@ -47,7 +47,8 @@ void main() {
 
   test('نتيجة ناقصة الحقول بتكمّل الناقص بدل ما تفشل', () {
     final result = SearchResult.fromMap(<String, dynamic>{'id': 'abc'});
-    expect(result.title, 'بدون عنوان');
+    // مفيش عنوان خالص: بنعرض كلمة عامة بدل نص فاضي.
+    expect(result.title, 'فيديو');
     expect(result.url, 'https://www.youtube.com/watch?v=abc');
     expect(result.thumbnailUrl, contains('/vi/abc/'));
     expect(result.durationSeconds, isNull);

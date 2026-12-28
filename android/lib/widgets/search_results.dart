@@ -2,10 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
+import '../services/title_clean.dart';
 import '../theme/app_theme.dart';
 
 /// نتائج البحث: كل صف فيه الصورة الكبيرة، والعنوان، والقناة، والمشاهدات،
 /// والمدة، وزرار تنزيل على الشمال — عشان المستخدم ينزّل من غير ما يفتح حاجة.
+///
+/// الدوسة على الصف نفسه بتشغّل الفيديو على طول (نفس مسار علامة التشغيل في
+/// الكارت)، وزرار التنزيل هو اللي بيفتح شيت الجودة.
 class SearchResultsList extends StatelessWidget {
   const SearchResultsList({
     super.key,
@@ -62,6 +66,25 @@ class SearchResultsList extends StatelessWidget {
   }
 }
 
+/// علامة تشغيل صغيرة على صورة النتيجة: دايرة غامقة وعلامة دهب.
+class _RowPlayMark extends StatelessWidget {
+  const _RowPlayMark();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 30,
+      height: 30,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.55),
+        shape: BoxShape.circle,
+        border: Border.all(color: SafiColors.gold.withValues(alpha: 0.55)),
+      ),
+      child: const Icon(Icons.play_arrow_rounded, size: 20, color: SafiColors.gold),
+    );
+  }
+}
+
 class _ResultRow extends StatelessWidget {
   const _ResultRow({
     required this.result,
@@ -111,6 +134,12 @@ class _ResultRow extends StatelessWidget {
                         loadingBuilder: (context, child, progress) =>
                             progress == null ? child : const _ThumbPlaceholder(),
                       ),
+                      // علامة تشغيل على الصورة: الصف كله بيشغّل لما تدوس عليه،
+                      // فلازم يبان من الشكل إن ده فيديو بيتشغّل.
+                      const Align(
+                        alignment: Alignment.center,
+                        child: _RowPlayMark(),
+                      ),
                       if (duration != null && duration > 0)
                         Positioned(
                           left: 4,
@@ -143,6 +172,7 @@ class _ResultRow extends StatelessWidget {
                   children: [
                     Text(
                       result.title,
+                      textDirection: directionForTitle(result.title),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 13, height: 1.45, fontWeight: FontWeight.w700),

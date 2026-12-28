@@ -5,6 +5,7 @@ import '../format_utils.dart';
 import '../services/update_service.dart';
 import '../services/ytdlp_service.dart';
 import '../widgets/contact_sheet.dart';
+import '../widgets/credit_row.dart';
 import '../theme/app_theme.dart';
 import 'privacy_screen.dart';
 
@@ -344,14 +345,7 @@ class SettingsScreen extends StatelessWidget {
             ),
           ],
         ),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(18, 18, 18, 6),
-          child: Text(
-            'Made by Gamal Nasser',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 10.5, color: SafiColors.muted, letterSpacing: 0.2),
-          ),
-        ),
+        const CreditRow(),
       ],
     );
   }

@@ -117,6 +117,7 @@ class StorageService {
     await prefs.setBool(welcomeKey, true);
   }
 
+
   /// هل فيه إعدادات محفوظة أصلًا؟ أول تشغيل لأ.
   Future<bool> hasSettings() async {
     final prefs = await SharedPreferences.getInstance();

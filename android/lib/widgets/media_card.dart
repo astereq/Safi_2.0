@@ -2,14 +2,24 @@ import 'package:flutter/material.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
+import '../services/title_clean.dart';
 import '../theme/app_theme.dart';
 
 class MediaCard extends StatelessWidget {
-  const MediaCard({super.key, required this.media, required this.onChooseQuality, required this.onOpenDownloads});
+  const MediaCard({
+    super.key,
+    required this.media,
+    required this.onChooseQuality,
+    required this.onOpenDownloads,
+    this.onPlay,
+  });
 
   final MediaInfo media;
   final VoidCallback onChooseQuality;
   final VoidCallback onOpenDownloads;
+
+  /// الدوسة على الصورة أو علامة التشغيل: تشغيل على طول من غير شيت جودة.
+  final VoidCallback? onPlay;
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +41,10 @@ class MediaCard extends StatelessWidget {
         children: [
           SizedBox(
             height: 118,
-            child: Stack(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onPlay,
+              child: Stack(
               fit: StackFit.expand,
               children: [
                 const DecoratedBox(
@@ -89,6 +102,7 @@ class MediaCard extends StatelessWidget {
                     ),
                   ),
               ],
+              ),
             ),
           ),
           Padding(
@@ -98,6 +112,7 @@ class MediaCard extends StatelessWidget {
               children: [
                 Text(
                   media.title,
+                  textDirection: directionForTitle(media.title),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: SafiColors.text),

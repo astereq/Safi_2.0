@@ -18,8 +18,8 @@ MediaInfo _media({bool withSubtitles = true}) => MediaInfo(
       ],
       subtitles: withSubtitles
           ? const <SubtitleTrack>[
-              SubtitleTrack(code: 'ar', name: 'العربية'),
-              SubtitleTrack(code: 'en', name: 'English', auto: true),
+              SubtitleTrack(code: 'ar', name: 'العربية', url: 'https://example.com/ar.vtt'),
+              SubtitleTrack(code: 'en', name: 'English', auto: true, url: 'https://example.com/en.vtt'),
             ]
           : const <SubtitleTrack>[],
     );
@@ -97,10 +97,11 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    expect(find.text('الترجمة'), findsOneWidget);
-    expect(find.text('بدون'), findsOneWidget);
+    // المفتاح في صف الشيت، مقفول، ومفيش لغات قبل ما يفتح.
+    expect(find.text('عاوز الفيديو مترجم؟'), findsOneWidget);
+    expect(find.text('العربية'), findsNothing);
 
-    await tester.tap(find.text('الترجمة'));
+    await tester.tap(find.byKey(const ValueKey<String>('subtitle-switch')));
     await tester.pumpAndSettle();
     expect(find.text('العربية'), findsOneWidget);
     // أسماء اللغات بتتكتب بالعربي في الواجهة العربية.
@@ -108,8 +109,6 @@ void main() {
 
     await tester.tap(find.text('العربية'));
     await tester.pumpAndSettle();
-    // الاختيار ظهر على الصف بدل «بدون».
-    expect(find.text('بدون'), findsNothing);
 
     await tester.tap(find.textContaining('تنزيل · '));
     await tester.pumpAndSettle();
@@ -142,9 +141,9 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('الترجمة'));
+    await tester.tap(find.byKey(const ValueKey<String>('subtitle-switch')));
     await tester.pumpAndSettle();
-    expect(find.text('الفيديو ده مفيهوش ترجمة.'), findsOneWidget);
+    expect(find.text('مفيش ترجمة في الفيديو ده.'), findsOneWidget);
   });
 
   test('الترجمات المتاحة بتتحفظ مع العنصر عشان تتنزّل بعدين', () {

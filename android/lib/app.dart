@@ -28,6 +28,8 @@ import 'services/storage_service.dart';
 import 'services/subtitles.dart';
 import 'services/update_route.dart';
 import 'services/update_service.dart';
+import 'widgets/preparing_overlay.dart';
+import 'widgets/update_prompt.dart';
 import 'services/watch_prepare.dart';
 import 'services/url_validator.dart';
 import 'services/ytdlp_service.dart';
@@ -428,19 +430,39 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   Future<void> _saveSubtitleSidecar(DownloadItem item) async {
     final track = item.subtitle;
     final url = track?.url;
-    if (track == null || url == null || url.isEmpty) return;
+    if (track == null) return;
     if (item.subtitlePath != null) return;
+    // أي فشل هنا بيبان للمستخدم. فيديو بيتحفظ من غير الترجمة اللي طلبها
+    // وهو فاكر إنها معاه أسوأ من رسالة صريحة.
+    void failed() {
+      if (!mounted) return;
+      _snack('الترجمة ماجاتش مع الفيديو. الفيديو اتحفظ عادي، وتقدر تجيب الترجمة من زرار «ترجمة» في القايمة.');
+    }
+
+    if (url == null || url.isEmpty) {
+      failed();
+      return;
+    }
     final client = HttpClient();
     try {
       final request = await client.getUrl(Uri.parse(url));
       final response = await request.close();
-      if (response.statusCode != 200) return;
+      if (response.statusCode != 200) {
+        failed();
+        return;
+      }
       final raw = await response.transform(utf8.decoder).join();
-      if (raw.trim().isEmpty) return;
+      if (raw.trim().isEmpty) {
+        failed();
+        return;
+      }
       // المحرك ممكن يرجّع json3 أو srt أو قايمة تشغيل HLS بدل vtt، والملف
       // اللي بيتحفظ جنب الفيديو لازم يكون vtt حقيقي عشان أي مشغّل يقراه.
       final cues = parseCues(raw);
-      if (cues.isEmpty) return;
+      if (cues.isEmpty) {
+        failed();
+        return;
+      }
       final temp = File('${Directory.systemTemp.path}/${subtitleFileName(item.title, track.code)}');
       await temp.writeAsString(cuesToVtt(cues), flush: true);
       final saved = await _service.publishSubtitle(path: temp.path);
@@ -452,7 +474,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       setState(() => item.subtitlePath = saved);
       _persistHistory();
     } catch (_) {
-      // الترجمة مش أساسية: الفيديو اتحفظ عادي، ومفيش أي رسالة تقول إنه فشل.
+      // الفيديو اتحفظ عادي، بس الترجمة اللي طلبها ماوصلتش، وده لازم يتقال.
+      failed();
     } finally {
       client.close();
     }
@@ -493,6 +516,128 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// مهام التجهيز للمشاهدة: معرّف المهمة ← (الانتظار، تحديث النسبة).
   final Map<String, (Completer<String>, void Function(double))> _watchJobs =
       <String, (Completer<String>, void Function(double))>{};
+
+  bool _preparingWatch = false;
+
+  /// بلوك «بنجهّز الفيديو» المموّه: بيتقفل أول ما البيانات توصل أو بعد ١٠
+  /// ثواني (وساعتها الشيت بيكمّل بهيكل متحرك).
+  bool _prepareOverlayOpen = false;
+  Timer? _prepareOverlayTimer;
+  /// الشيت اتفتح خلاص للرابط ده؟
+  bool _sheetOpened = false;
+
+
+  /// كارت التحديث اتقفل في الفتحة دي؟ (بيترجع false مع كل تشغيل جديد).
+  bool _updatePromptShown = false;
+
+  /// كارت التحديث بعد شاشة «صلّي على النبي»: مرة واحدة في الفتحة، وبس لما
+  /// فيه نسخة أحدث. X بيقفله للفتحة دي بس.
+  /// بيظهر البلوك المموّه وهو بيجهّز، وبيرجع يتقفل من مكانه.
+  void _showPrepareOverlay({bool handOver = true}) {
+    if (_prepareOverlayOpen || !mounted) return;
+    _prepareOverlayOpen = true;
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierLabel: 'preparing',
+      barrierColor: const Color(0x99000000),
+      transitionDuration: const Duration(milliseconds: 160),
+      pageBuilder: (_, __, ___) => const PreparingOverlay(),
+    );
+    _prepareOverlayTimer?.cancel();
+    // في مسار التشغيل المباشر مفيش شيت يكمّل فيه: البلوك بيفضل لحد ما البيانات
+    // توصل أو الفحص يفشل، مش بيتحوّل لشيت جودة.
+    _prepareOverlayTimer = handOver ? Timer(const Duration(seconds: 10), _handOverToSheet) : null;
+  }
+
+  void _hidePrepareOverlay() {
+    _prepareOverlayTimer?.cancel();
+    _prepareOverlayTimer = null;
+    if (!_prepareOverlayOpen) return;
+    _prepareOverlayOpen = false;
+    if (!mounted) return;
+    Navigator.of(context).pop();
+  }
+
+  /// ١٠ ثواني عدّوا والمحرك لسه شغّال: البلوك بيقفل والشيت بيفتح بهيكل
+  /// متحرك، عشان مايفضلش قدامه شاشة واقفة.
+  void _handOverToSheet() {
+    if (!mounted) return;
+    _hidePrepareOverlay();
+    if (_sheetOpened) return;
+    final media = _media;
+    if (media == null) return;
+    _sheetOpened = true;
+    unawaited(_openQualitySheet());
+  }
+
+  void _maybeShowUpdatePrompt() {
+    if (!mounted || _veilVisible || _welcomePending) return;
+    if (!shouldShowUpdatePrompt(status: _updateStatus, alreadyShown: _updatePromptShown)) return;
+    _updatePromptShown = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      // مودال حقيقي: ستارة غامقة على الشاشة كلها، والكارت لوحده فوقها — مش
+      // بلوك بيقعد فوق نص تاني.
+      barrierColor: const Color(0xC4000000),
+      builder: (dialogContext) => UpdatePromptCard(
+        version: _updateInfo?.versionCode.toString(),
+        onUpdate: () {
+          Navigator.of(dialogContext).pop();
+          unawaited(_installUpdate());
+        },
+        onDismiss: () => Navigator.of(dialogContext).pop(),
+      ),
+    );
+  }
+
+  /// الدوسة على علامة التشغيل في كارت الفيديو: بنجهّز نسخة تتشغّل ونفتح
+  /// المشغّل على طول، من غير شيت جودة. زرار «اختر الجودة» بيفضل بيفتح الشيت.
+  Future<void> _playMedia() async {
+    final media = _media;
+    if (media == null || _preparingWatch) return;
+    final source = watchSourceFor(media.formats);
+    if (source == null) {
+      _snack('الرابط ده مالوش فيديو يتشغّل. جرّب «اختر الجودة» لو عايز تنزّله.');
+      return;
+    }
+    _preparingWatch = true;
+    final percent = ValueNotifier<double?>(null);
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _PreparingDialog(percent: percent),
+    ));
+    try {
+      final path = await prepareForWatch(source, (value) => percent.value = value);
+      if (!mounted) return;
+      final navigator = Navigator.of(context);
+      navigator.pop();
+      await navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => PlayerScreen(
+            title: media.title,
+            url: path,
+            quality: source.label,
+            subtitles: media.subtitles,
+            isLocal: true,
+          ),
+        ),
+      );
+    } on WatchPrepareError catch (error) {
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      _snack(error.message);
+    } catch (_) {
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      _snack(watchPrepareFailure);
+    } finally {
+      percent.dispose();
+      _preparingWatch = false;
+    }
+  }
 
   /// مشاهدة قبل التنزيل: بنجهّز نسخة مدموجة في الكاش ونرجّع مسارها،
   /// وبعدها المشغّل بيشغّلها من الجهاز. مفيش أي حاجة بتطلع من التطبيق.
@@ -597,7 +742,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       final media = _media;
       if (url == null || media == null || url != _lastUrl) return;
       final tracks = _tracksFromEvent(event['subtitles']);
-      if (tracks == null || tracks.isEmpty) return;
+      if (tracks == null) return;
+      // رد فاضي مع `checked` معناه إجابة نهائية: «مفيش ترجمة». رد فاضي من
+      // غير العلامة معناه إن الحدث مش بيتكلم عن الترجمات.
+      final checked = event['checked'] == true;
+      if (tracks.isEmpty && !checked) return;
       final updated = MediaInfo(
         title: media.title,
         uploader: media.uploader,
@@ -608,6 +757,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         isDemo: media.isDemo,
         limited: media.limited,
         subtitles: tracks,
+        captionsChecked: checked || tracks.isNotEmpty,
       );
       setState(() => _media = updated);
       _mediaNotifier.value = updated;
@@ -978,7 +1128,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     if (text.isEmpty) return;
     if (UrlValidator.isAllowed(text)) {
       _setUrl(text);
-      return _probe(text);
+      await _probe(text);
+      return;
     }
     if (text.contains('://')) {
       setState(() => _error = UrlValidator.problem(text));
@@ -1056,18 +1207,29 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     setState(() => _busyResultId = result.id);
     try {
       _setUrl(result.url);
-      await _probe(result.url, openSheet: true);
+      await _probe(result.url, openSheet: true, provisional: result);
     } finally {
       if (mounted) setState(() => _busyResultId = null);
     }
   }
 
-  void _pickResult(SearchResult result) {
+  /// الدوسة على صف النتيجة نفسها: نفس مسار علامة التشغيل في الكارت — بنجهّز
+  /// نسخة بأقل جودة فيديو ونفتح المشغّل على طول، من غير شيت. الشيت بقى
+  /// بيوصل من زرار التنزيل ومن «اختر الجودة» بس.
+  Future<void> _playResult(SearchResult result) async {
+    if (_preparingWatch) return;
     _setUrl(result.url);
-    _probe(result.url, openSheet: true);
+    final media = await _probe(result.url, playNow: true);
+    if (media == null || !mounted) return;
+    await _playMedia();
   }
 
-  Future<void> _probe(String url, {bool openSheet = false}) async {
+  Future<MediaInfo?> _probe(
+    String url, {
+    bool openSheet = false,
+    bool playNow = false,
+    SearchResult? provisional,
+  }) async {
     // الفحص بيحصل هنا كمان، مش بس في الكوتلن، عشان المستخدم يشوف السبب
     // فورًا من غير ما المحرك يشتغل أصلًا.
     final problem = UrlValidator.problem(url);
@@ -1076,28 +1238,55 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         _probing = false;
         _error = problem;
       });
-      return;
+      return null;
     }
     // playlist أو قناة: مسار تاني خالص، شيت اختيار وبعدها جودة واحدة للكل.
     if (UrlValidator.looksLikePlaylist(url)) {
       await _openPlaylist(url);
-      return;
+      return null;
     }
     setState(() {
       _probing = true;
       _error = null;
     });
+    // إحنا عارفين العنوان والمدة من نتيجة البحث: بنفتح الشيت على طول بالهيكل
+    // المتحرك، والمحرك بيكمّل في الخلفية والقايمة بتتملي وهي مفتوحة.
+    if (openSheet && provisional != null) {
+      final draft = MediaInfo(
+        title: provisional.title,
+        uploader: provisional.uploader,
+        source: 'youtube',
+        durationSeconds: provisional.durationSeconds ?? 0,
+        thumbnailUrl: provisional.thumbnailUrl,
+      );
+      setState(() => _media = draft);
+      _mediaNotifier.value = draft;
+      _sheetOpened = false;
+      // بلوك مموّه في النص بدل شيت فاضي: بيتقفل أول ما البيانات توصل.
+      _showPrepareOverlay();
+    } else if (playNow) {
+      // دوسة صف بتشغّل: نفس البلوك، بس من غير ما يتحوّل لشيت.
+      _showPrepareOverlay(handOver: false);
+    }
     try {
       final media = await _service.probe(url);
-      if (!mounted) return;
+      if (!mounted) return null;
+      _hidePrepareOverlay();
       setState(() {
         _media = media;
         _searchResults = <SearchResult>[];
       });
-      if (openSheet) await _openQualitySheet();
+      _mediaNotifier.value = media;
+      if (openSheet && !_sheetOpened) {
+        _sheetOpened = true;
+        await _openQualitySheet();
+      }
+      return media;
     } on YtdlpUnavailable catch (error) {
-      if (!mounted) return;
+      if (!mounted) return null;
+      _hidePrepareOverlay();
       setState(() => _error = error.message);
+      return null;
     } finally {
       if (mounted) setState(() => _probing = false);
     }
@@ -1473,6 +1662,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     await showFormatSheet(
       context: context,
       media: media,
+      // لسه مفيش جودات: الشيت بيعرض هيكل متحرك بدل ما يبقى فاضي.
+      loading: media.formats.isEmpty,
       folder: _folder,
       folders: _folders,
       preferAudio: preferAudio,
@@ -1753,6 +1944,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
         onDone: () => setState(() => _veilVisible = false),
       );
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowUpdatePrompt());
     return _shell();
   }
 
@@ -1792,6 +1984,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 onOpenBrowser: () => _openBrowser(),
                 updateAvailable: _updateStatus == UpdateCheckStatus.available &&
                     _updateInfo != null,
+                updateVersion: _updateInfo?.versionCode.toString(),
+                onUpdate: _installUpdate,
                 onOpenSettings: () => setState(() {
                   _tab = 2;
                   _updateFocusToken++;
@@ -1807,13 +2001,14 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 searchQuery: _searchQuery,
                 onYoutubeTab: _focusSearch,
                 searchFocus: _searchFocus,
-                onPickResult: _pickResult,
+                onPickResult: _playResult,
                 onDownloadResult: _downloadResult,
                 busyResultId: _busyResultId,
                 onLoadMore: _loadMoreResults,
                 loadingMore: _searchMore,
                 resultsDone: _searchDone,
                 onOpenYoutube: _openYoutube,
+                onPlayMedia: _playMedia,
                 onPrepareWatch: prepareForWatch,
               ),
               DownloadsScreen(
@@ -1886,11 +2081,19 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 }
 
 class SafiBottomNav extends StatelessWidget {
-  const SafiBottomNav({required this.index, required this.activeCount, required this.onChanged});
+  const SafiBottomNav({
+    required this.index,
+    required this.activeCount,
+    required this.onChanged,
+    this.updateAvailable = false,
+  });
 
   final int index;
   final int activeCount;
   final ValueChanged<int> onChanged;
+
+  /// فيه تحديث؟ نقطة صغيرة على أيقونة الإعدادات، لحد ما المستخدم يشوفه.
+  final bool updateAvailable;
 
   @override
   Widget build(BuildContext context) {
@@ -1918,9 +2121,12 @@ class SafiBottomNav extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Badge(
-                          isLabelVisible: i == 1 && activeCount > 0,
+                          isLabelVisible: (i == 1 && activeCount > 0) || (i == 2 && updateAvailable),
                           backgroundColor: SafiColors.gold,
-                          label: Text('$activeCount', style: const TextStyle(color: Colors.black, fontSize: 9)),
+                          label: Text(
+                            i == 1 && activeCount > 0 ? '$activeCount' : '',
+                            style: const TextStyle(color: Colors.black, fontSize: 9),
+                          ),
                           child: Icon(
                             index == i ? items[i].active : items[i].icon,
                             size: 21,
@@ -2379,4 +2585,42 @@ class _PatternPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PatternPainter oldDelegate) => false;
+}
+
+/// شاشة صغيرة وهو بيجهّز النسخة اللي هتتشغّل: النسبة، أو كلمة بسيطة لو
+/// المحرك مابيرجّعش نسبة.
+class _PreparingDialog extends StatelessWidget {
+  const _PreparingDialog({required this.percent});
+
+  final ValueNotifier<double?> percent;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: const Color(0xFF14161A),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(
+              width: 26,
+              height: 26,
+              child: CircularProgressIndicator(strokeWidth: 2.4, color: SafiColors.gold),
+            ),
+            const SizedBox(height: 14),
+            ValueListenableBuilder<double?>(
+              valueListenable: percent,
+              builder: (context, value, _) => Text(
+                watchPrepareLabel(value),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: SafiColors.text),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

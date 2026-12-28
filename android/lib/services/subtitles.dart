@@ -22,6 +22,22 @@ class SubtitleTrack {
       );
 }
 
+/// اللغات اللي الفيديو عنده فعلًا:
+/// * من غير لينك = مش متاحة أصلًا، فمش بتتعرض.
+/// * نفس اللغة مرفوعة ومتلقائية = المرفوعة بس (مفيش لغة مرتين).
+List<SubtitleTrack> usableSubtitleTracks(List<SubtitleTrack> all) {
+  final out = <SubtitleTrack>[];
+  final langs = <String>{};
+  for (final track in all) {
+    if ((track.url ?? '').isEmpty) continue;
+    final base = track.code.toLowerCase().split(RegExp(r'[-_]')).first;
+    if (track.auto && langs.contains(base)) continue;
+    if (!langs.add(base)) continue;
+    out.add(track);
+  }
+  return out;
+}
+
 /// أسماء اللغات اللي المحرك بيرجّعها إنجليزي («Arabic»، «German (Germany)»)،
 /// والواجهة عربية، فبنكتب اسم اللغة بالعربي ونرجّع اسم المحرك لو اللغة مش
 /// معروفة. المفتاح هو أول جزء من الكود: `ar`، `pt-BR`، `zh-Hans`.

@@ -6,9 +6,14 @@ import 'package:safi_app/services/subtitles.dart';
 import 'package:safi_app/services/ytdlp_service.dart';
 import 'package:safi_app/widgets/format_sheet.dart';
 
-/// تلات فيديوهات، تلات حالات ترجمة. كل واحد لازم يقول حقيقته، ومفيش رسالة
-/// عامة واحدة تغطي التلاتة.
-MediaInfo _media(List<SubtitleTrack> tracks) => MediaInfo(
+/// الشيت فيه صف «عاوز الفيديو مترجم؟» مقفول افتراضيًا. لما يتفتح: لو
+/// الترجمات لسه مش معروفة بيظهر بلوك مموّه في نص الشاشة، ولما الإجابة توصل
+/// بيقفل لوحده وبتبان اللغات اللي الفيديو عنده فعلًا.
+MediaInfo _media(
+  List<SubtitleTrack> tracks, {
+  bool checked = true,
+}) =>
+    MediaInfo(
       title: 'فيديو',
       uploader: 'قناة',
       source: 'youtube',
@@ -17,9 +22,19 @@ MediaInfo _media(List<SubtitleTrack> tracks) => MediaInfo(
         FormatOption(id: '22', label: '720p', sub: 'MP4', kind: FormatKind.video, height: 720, formatId: '22'),
       ],
       subtitles: tracks,
+      captionsChecked: checked,
     );
 
-Future<void> _openSheet(WidgetTester tester, MediaInfo media) async {
+Future<void> _openSheet(
+  WidgetTester tester,
+  MediaInfo media, {
+  ValueNotifier<MediaInfo?>? notifier,
+}) async {
+  // شاشة طويلة: الشيت كله ظاهر في الاختبار من غير سكرول، والخط في الاختبار
+  // مش خط التطبيق فالصفوف أطول.
+  tester.view.physicalSize = const Size(390, 1700);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
       home: Directionality(
@@ -33,6 +48,7 @@ Future<void> _openSheet(WidgetTester tester, MediaInfo media) async {
                   media: media,
                   folder: 'Safi',
                   folders: SaveFolders.fallback,
+                  mediaNotifier: notifier,
                   onStart: (option, extras, subtitle) {},
                 ),
                 child: const Text('افتح'),
@@ -45,12 +61,27 @@ Future<void> _openSheet(WidgetTester tester, MediaInfo media) async {
   );
   await tester.tap(find.text('افتح'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('الترجمة'));
+}
+
+/// بيفتح مفتاح الترجمة في صف الشيت (مفيش سؤال ولا زرار «تمام»).
+Future<void> _answer(WidgetTester tester, {bool settle = true}) async {
+  await tester.tap(find.byKey(const ValueKey<String>('subtitle-switch')));
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    // بلوك الانتظار بيلف على طول، وpumpAndSettle بيمشي بالوقت لحد ما مهلة
+    // الانتظار (٢٥ ثانية) تخلص — فبنقدم إطار واحد بس.
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+}
+
+Future<void> _close(WidgetTester tester) async {
+  await tester.tap(find.byIcon(Icons.close_rounded));
   await tester.pumpAndSettle();
 }
 
 void main() {
-  testWidgets('فيديو بترجمة منشورة: بتظهر بلغاتها من غير «تلقائي»', (tester) async {
+  testWidgets('الصف موجود ومقفول افتراضيًا، ومفيش لغات قبل ما يفتحه', (tester) async {
     await _openSheet(
       tester,
       _media(const <SubtitleTrack>[
@@ -59,12 +90,39 @@ void main() {
       ]),
     );
 
+    expect(find.text('عاوز الفيديو مترجم؟'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('subtitle-switch')), findsOneWidget);
+    // ولا لغة ظاهرة قبل ما يفتح المفتاح.
+    expect(find.text('العربية'), findsNothing);
+    expect(find.text('الإنجليزية'), findsNothing);
+
+    // يفتحه ويرجع يقفله: مفيش أي حاجة عن الترجمة بتفضل في الشيت.
+    await _answer(tester);
+    expect(find.text('العربية'), findsOneWidget);
+    await _answer(tester);
+    expect(find.text('العربية'), findsNothing);
+    expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
+    // الصف نفسه بيفضل موجود، مقفول.
+    expect(find.text('عاوز الفيديو مترجم؟'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('subtitle-switch')), findsOneWidget);
+  });
+
+  testWidgets('لما يشغّله: بتظهر لغات الفيديو الحقيقية بس', (tester) async {
+    await _openSheet(
+      tester,
+      _media(const <SubtitleTrack>[
+        SubtitleTrack(code: 'ar', name: 'Arabic', url: 'https://example.com/ar.vtt'),
+        SubtitleTrack(code: 'en', name: 'English', url: 'https://example.com/en.vtt'),
+      ]),
+    );
+    await _answer(tester);
+
     expect(find.text('العربية'), findsOneWidget);
     expect(find.text('الإنجليزية'), findsOneWidget);
     expect(find.textContaining('تلقائي'), findsNothing);
-    expect(find.text('الفيديو ده مفيهوش ترجمة.'), findsNothing);
-    // «بدون» مرة في قيمة الصف ومرة كأول اختيار لما فيه لغات.
-    expect(find.text('بدون'), findsNWidgets(2));
+    // لغة مش موجودة في الفيديو ماتظهرش.
+    expect(find.text('الفرنسية'), findsNothing);
+    expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
   });
 
   testWidgets('فيديو بترجمة تلقائية بس: بتظهر ومعلّمة تلقائي', (tester) async {
@@ -74,61 +132,84 @@ void main() {
         SubtitleTrack(code: 'ar', name: 'Arabic', auto: true, url: 'https://example.com/ar.json3'),
       ]),
     );
+    await _answer(tester);
 
     expect(find.text('العربية · تلقائي'), findsOneWidget);
     expect(find.text('العربية'), findsNothing);
-    expect(find.text('الفيديو ده مفيهوش ترجمة.'), findsNothing);
   });
 
-  testWidgets('فيديو من غير ترجمة أصلًا: بيقول كده بصراحة ومفيش اختيارات', (tester) async {
-    await _openSheet(tester, _media(const <SubtitleTrack>[]));
+  testWidgets('نفس اللغة مرفوعة ومتلقائية: المرفوعة بس', (tester) async {
+    await _openSheet(
+      tester,
+      _media(const <SubtitleTrack>[
+        SubtitleTrack(code: 'ar', name: 'Arabic', url: 'https://example.com/ar.vtt'),
+        SubtitleTrack(code: 'ar', name: 'Arabic', auto: true, url: 'https://example.com/ar.json3'),
+        SubtitleTrack(code: 'en', name: 'English', auto: true, url: 'https://example.com/en.json3'),
+      ]),
+    );
+    await _answer(tester);
 
-    expect(find.text('الفيديو ده مفيهوش ترجمة.'), findsOneWidget);
-    // قيمة الصف بتفضل «بدون»، ومفيش لغات تختارها تحتها.
-    expect(find.text('بدون'), findsOneWidget);
+    expect(find.text('العربية'), findsOneWidget);
+    expect(find.text('العربية · تلقائي'), findsNothing);
+    expect(find.text('الإنجليزية · تلقائي'), findsOneWidget);
+  });
+
+  testWidgets('ترجمة من غير لينك مش بتتعرض أصلًا', (tester) async {
+    await _openSheet(
+      tester,
+      _media(const <SubtitleTrack>[
+        SubtitleTrack(code: 'ar', name: 'Arabic', auto: true),
+        SubtitleTrack(code: 'en', name: 'English', auto: true, url: ''),
+        SubtitleTrack(code: 'fr', name: 'French', url: 'https://example.com/fr.vtt'),
+      ]),
+    );
+    await _answer(tester);
+
+    expect(find.text('الفرنسية'), findsOneWidget);
+    expect(find.textContaining('العربية'), findsNothing);
+    expect(find.textContaining('الإنجليزية'), findsNothing);
+  });
+
+  testWidgets('فيديو من غير ترجمة أصلًا: بيقول كده بصراحة ومفيش لغات', (tester) async {
+    await _openSheet(tester, _media(const <SubtitleTrack>[]));
+    await _answer(tester);
+
+    expect(find.text('مفيش ترجمة في الفيديو ده.'), findsOneWidget);
     expect(find.textContaining('· تلقائي'), findsNothing);
   });
 
-  testWidgets('اللغات اللي بتوصل متأخرة بتظهر والشيت مفتوح', (tester) async {
-    final notifier = ValueNotifier<MediaInfo?>(_media(const <SubtitleTrack>[]));
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Directionality(
-          textDirection: TextDirection.rtl,
-          child: Scaffold(
-            body: Builder(
-              builder: (context) => Center(
-                child: ElevatedButton(
-                  onPressed: () => showFormatSheet(
-                    context: context,
-                    media: _media(const <SubtitleTrack>[]),
-                    folder: 'Safi',
-                    folders: SaveFolders.fallback,
-                    mediaNotifier: notifier,
-                    onStart: (option, extras, subtitle) {},
-                  ),
-                  child: const Text('افتح'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('افتح'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('الترجمة'));
-    await tester.pumpAndSettle();
-    expect(find.text('الفيديو ده مفيهوش ترجمة.'), findsOneWidget);
+  testWidgets('لسه بيدوّر: بلوك مموّه في نص الشاشة، وبعد المهلة بيقول الحقيقة', (tester) async {
+    await _openSheet(tester, _media(const <SubtitleTrack>[], checked: false));
+    await _answer(tester, settle: false);
 
-    // الترجمة بتوصل بعد كده من المحرك، زي ما بيحصل على الجهاز.
+    expect(find.text('استنى شوية… بندوّر على ترجمة ولا لا'), findsOneWidget);
+    expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
+    expect(find.text('ماعرفتش أجيب الترجمات دلوقتي. اقفل الشيت وافتحه تاني.'), findsNothing);
+
+    // وبعد المهلة البلوك بيقفل والشيت بيقول الحقيقة بدل ما يفضل بيدور للأبد.
+    await tester.pump(const Duration(seconds: 26));
+    await tester.pumpAndSettle();
+    expect(find.text('استنى شوية… بندوّر على ترجمة ولا لا'), findsNothing);
+    expect(find.text('ماعرفتش أجيب الترجمات دلوقتي. اقفل الشيت وافتحه تاني.'), findsOneWidget);
+    await _close(tester);
+  });
+
+  testWidgets('اللغات اللي بتوصل متأخرة بتظهر والشيت مفتوح', (tester) async {
+    final notifier = ValueNotifier<MediaInfo?>(_media(const <SubtitleTrack>[], checked: false));
+    await _openSheet(tester, notifier.value!, notifier: notifier);
+    await _answer(tester, settle: false);
+    expect(find.text('استنى شوية… بندوّر على ترجمة ولا لا'), findsOneWidget);
+
     notifier.value = _media(const <SubtitleTrack>[
       SubtitleTrack(code: 'ar', name: 'Arabic', auto: true, url: 'https://example.com/ar.json3'),
     ]);
     await tester.pumpAndSettle();
 
     expect(find.text('العربية · تلقائي'), findsOneWidget);
-    expect(find.text('الفيديو ده مفيهوش ترجمة.'), findsNothing);
+    // البلوك قفل لوحده لما الإجابة وصلت.
+    expect(find.text('استنى شوية… بندوّر على ترجمة ولا لا'), findsNothing);
+    expect(find.text('مفيش ترجمة في الفيديو ده.'), findsNothing);
+    await _close(tester);
   });
 
   test('اختيار اللغة بيمشي مع العنصر ويترجع بعد إعادة التشغيل', () {
@@ -146,7 +227,7 @@ void main() {
     expect(again.subtitleTracks, isEmpty);
   });
 
-  testWidgets('١٦٠ لغة: بيعرض ١٢ وزرار «كل اللغات»، والاختيار البعيد بيفضل ظاهر', (tester) async {
+  testWidgets('١٦٠ لغة: بيعرض ١٢ وزرار «كل اللغات»', (tester) async {
     final tracks = <SubtitleTrack>[
       const SubtitleTrack(code: 'ar', name: 'Arabic', auto: true, url: 'https://example.com/ar'),
       const SubtitleTrack(code: 'en', name: 'English', url: 'https://example.com/en'),
@@ -154,8 +235,8 @@ void main() {
         SubtitleTrack(code: 'x$i', name: 'Language $i', auto: true, url: 'https://example.com/$i'),
     ];
     await _openSheet(tester, _media(tracks));
+    await _answer(tester);
 
-    // العربي والإنجليزي ظاهرين في الأول، والباقي مقصوص على ١٢.
     expect(find.text('العربية · تلقائي'), findsOneWidget);
     expect(find.text('الإنجليزية'), findsOneWidget);
     expect(find.text('كل اللغات (160)'), findsOneWidget);
