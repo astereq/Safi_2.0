@@ -7,9 +7,11 @@ import 'package:safi_app/widgets/contact_sheet.dart';
 ///
 /// المهم هنا إن الرقم يفضل صح، وإن الشيت مايعرضش طريق تاني مابقاش موجود.
 void main() {
-  test('whatsapp target is the developer number', () {
+  test('whatsapp targets are the two developer numbers', () {
     expect(ContactLinks.whatsapp, 'https://wa.me/201029306603');
     expect(ContactLinks.whatsappTarget.url, 'https://wa.me/201029306603');
+    expect(ContactLinks.ownerWhatsapp, 'https://wa.me/201276005851');
+    expect(ContactLinks.ownerWhatsappTarget.url, 'https://wa.me/201276005851');
   });
 
   testWidgets('the sheet offers whatsapp only', (tester) async {
@@ -17,7 +19,8 @@ void main() {
       const MaterialApp(home: Scaffold(body: ContactSheet())),
     );
     await tester.pumpAndSettle();
-    expect(find.text('واتساب'), findsOneWidget);
+    expect(find.text('Gamal Nasser Gamal'), findsOneWidget);
+    expect(find.text('Saeed Ebrahim'), findsOneWidget);
     expect(find.text('تيليجرام'), findsNothing);
     expect(find.textContaining('t.me'), findsNothing);
   });
