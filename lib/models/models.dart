@@ -132,6 +132,7 @@ class DownloadItem {
     this.percent = 0,
     this.speedBytesPerSecond,
     this.etaSeconds,
+    this.totalBytes,
     this.message,
     this.isDemo = false,
     this.url,
@@ -157,6 +158,11 @@ class DownloadItem {
   double percent;
   double? speedBytesPerSecond;
   int? etaSeconds;
+
+  /// حجم الستريم اللي بينزل دلوقتي زي ما المحرك قاله. بيتبدّل لما يبدأ
+  /// ستريم تاني (الصوت بعد الفيديو)، وبيرجع null لو المحرك مابلّغش.
+  int? totalBytes;
+
   String? message;
   final bool isDemo;
 

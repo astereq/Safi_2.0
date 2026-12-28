@@ -98,6 +98,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   late final QueueManager _queue = QueueManager(onStart: _startQueued, limit: _concurrency);
   int _concurrency = 1;
 
+  /// عداد صغير بيدخل في مفتاح مجلد التنزيل المؤقت، عشان تنزيلين يبدأوا في
+  /// نفس المللي ثانية ماياخدوش نفس المجلد.
+  int _stagingSeq = 0;
+
   bool _wifiOnly = true;
   // مفتوح افتراضيًا، وبيتقرأ من الإعدادات المحفوظة بعد كده.
   bool _clipboardDetection = true;
@@ -290,6 +294,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     _prefetchTimer?.cancel();
+    _prepareOverlayTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _progressSub?.cancel();
     _demoTimer?.cancel();
@@ -521,7 +526,11 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
 
   /// بلوك «بنجهّز الفيديو» المموّه: بيتقفل أول ما البيانات توصل أو بعد ١٠
   /// ثواني (وساعتها الشيت بيكمّل بهيكل متحرك).
-  bool _prepareOverlayOpen = false;
+  ///
+  /// بنمسك الروت نفسه مش مجرد علم. لو المستخدم داس رجوع وروت البلوك اتشال،
+  /// أو حوار التحديث اتفتح فوقه، `pop()` كان بيقفل أي حاجة على الشاشة،
+  /// وأحيانًا الشاشة الرئيسية نفسها.
+  RawDialogRoute<void>? _prepareOverlayRoute;
   Timer? _prepareOverlayTimer;
   /// الشيت اتفتح خلاص للرابط ده؟
   bool _sheetOpened = false;
@@ -534,16 +543,23 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// فيه نسخة أحدث. X بيقفله للفتحة دي بس.
   /// بيظهر البلوك المموّه وهو بيجهّز، وبيرجع يتقفل من مكانه.
   void _showPrepareOverlay({bool handOver = true}) {
-    if (_prepareOverlayOpen || !mounted) return;
-    _prepareOverlayOpen = true;
-    showGeneralDialog<void>(
-      context: context,
+    if (_prepareOverlayRoute != null || !mounted) return;
+    final route = RawDialogRoute<void>(
       barrierDismissible: false,
       barrierLabel: 'preparing',
       barrierColor: const Color(0x99000000),
       transitionDuration: const Duration(milliseconds: 160),
       pageBuilder: (_, __, ___) => const PreparingOverlay(),
     );
+    _prepareOverlayRoute = route;
+    Navigator.of(context).push(route);
+    route.completed.whenComplete(() {
+      if (_prepareOverlayRoute == route) {
+        _prepareOverlayRoute = null;
+        _prepareOverlayTimer?.cancel();
+        _prepareOverlayTimer = null;
+      }
+    });
     _prepareOverlayTimer?.cancel();
     // في مسار التشغيل المباشر مفيش شيت يكمّل فيه: البلوك بيفضل لحد ما البيانات
     // توصل أو الفحص يفشل، مش بيتحوّل لشيت جودة.
@@ -553,10 +569,13 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   void _hidePrepareOverlay() {
     _prepareOverlayTimer?.cancel();
     _prepareOverlayTimer = null;
-    if (!_prepareOverlayOpen) return;
-    _prepareOverlayOpen = false;
-    if (!mounted) return;
-    Navigator.of(context).pop();
+    final route = _prepareOverlayRoute;
+    _prepareOverlayRoute = null;
+    if (route == null || !mounted) return;
+    // بنشيل روتنا إحنا بس، مش اللي على الشاشة دلوقتي.
+    if (route.isActive) {
+      Navigator.of(context).removeRoute(route);
+    }
   }
 
   /// ١٠ ثواني عدّوا والمحرك لسه شغّال: البلوك بيقفل والشيت بيفتح بهيكل
@@ -837,6 +856,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           // محاولة تانية من الأول: السرعة والوقت القديمين مش صحيحين.
           item.speedBytesPerSecond = null;
           item.etaSeconds = null;
+          item.totalBytes = null;
         } else {
           // الحدث اللي مش فيه speed ميمسحش آخر سرعة معروفة.
           if (event.containsKey('speed')) {
@@ -844,6 +864,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           }
           if (event.containsKey('eta')) {
             item.etaSeconds = (event['eta'] as num?)?.toInt();
+          }
+          if (event.containsKey('totalBytes')) {
+            final total = (event['totalBytes'] as num?)?.toInt();
+            item.totalBytes = (total != null && total > 0) ? total : null;
           }
         }
       } else if (status == 'waitingNetwork') {
@@ -887,6 +911,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
           item.retrying = true;
           item.phase = DownloadPhase.queued;
           item.percent = 0;
+          item.totalBytes = null;
           autoRetry = true;
         } else {
           item.phase = DownloadPhase.failed;
@@ -1315,8 +1340,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _sheetOpened = false;
       // بلوك مموّه في النص بدل شيت فاضي: بيتقفل أول ما البيانات توصل.
       _showPrepareOverlay();
-    } else if (playNow) {
-      // دوسة صف بتشغّل: نفس البلوك، بس من غير ما يتحوّل لشيت.
+    } else {
+      // رابط ملزوق أو تشغيل مباشر أو مشاركة: البلوك بيظهر على طول بدل ما
+      // الشاشة تفضل ساكتة ثواني لحد ما المحرك يرد، ومش بيتحوّل لشيت.
       _showPrepareOverlay(handOver: false);
     }
     try {
@@ -1339,6 +1365,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       setState(() => _error = error.message);
       return null;
     } finally {
+      // أي طريق خروج (نجاح أو خطأ) لازم يقفل البلوك، وإلا الشاشة تعلّق.
+      _hidePrepareOverlay();
       if (mounted) setState(() => _probing = false);
     }
   }
@@ -1411,7 +1439,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     }
     // مفتاح مجلد التنزيل المؤقت: بيتولد مرة واحدة ويفضل مع العنصر، عشان
     // التكميل يستخدم نفس المجلد.
-    final stagingKey = item.stagingKey ?? DateTime.now().millisecondsSinceEpoch.toString();
+    final stagingKey = item.stagingKey ??
+        '${DateTime.now().millisecondsSinceEpoch}'
+            '${(_stagingSeq++ % 1000).toString().padLeft(3, '0')}';
     item.stagingKey = stagingKey;
     try {
       final jobId = await _service.startDownload(
@@ -1506,6 +1536,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       item.savedPath = null;
       item.speedBytesPerSecond = null;
       item.etaSeconds = null;
+      item.totalBytes = null;
       // بنحافظ على مجلد المحاولة: «--continue» بيكمّل من آخر بايت نزل بدل
       // ما ينزّل الفيديو كله تاني. لو الملف المؤقت تالف، المحرك بيبدأ من
       // الأول لوحده.
@@ -1625,7 +1656,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     _prefetchTimer?.cancel();
     final text = url.trim();
     if (text.isEmpty || !UrlValidator.isAllowed(text)) return;
-    _prefetchTimer = Timer(const Duration(milliseconds: 1200), () {
+    _prefetchTimer = Timer(const Duration(milliseconds: 700), () {
       if (!mounted || _probing) return;
       // نفس الرابط اللي اتعرض قبل كده: مفيش حاجة نعملها.
       if (_media != null && _lastPrefetched == text) return;

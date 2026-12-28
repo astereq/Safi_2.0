@@ -404,7 +404,7 @@ class DownloadRow extends StatelessWidget {
       return 2;
     }
     if (item.phase == DownloadPhase.running &&
-        (item.updatingEngine || item.isPostProcessing)) {
+        (item.updatingEngine || item.isPostProcessing || _sizeProgress() != null)) {
       return 2;
     }
     return 1;
@@ -424,7 +424,9 @@ class DownloadRow extends StatelessWidget {
         if (item.updatingEngine) return 'المحرك قديم — بحدّثه وأحاول تاني…';
         if (item.merging) return 'بيدمج الصورة والصوت…';
         if (item.transcoding) return 'بيحوّل الصوت…';
+        final size = _sizeProgress();
         final parts = <String>[
+          if (size != null) size,
           formatSpeed(item.speedBytesPerSecond),
           formatEta(item.etaSeconds),
         ];
@@ -462,6 +464,29 @@ class DownloadRow extends StatelessWidget {
       case DownloadPhase.cancelled:
         return 'اتلغى، والملف ما اتحفظش.';
     }
+  }
+
+  /// الحجم اللي نزل من الإجمالي، زي «12.4 من 45.6 م.ب». بنستخدم اللي
+  /// المحرك بيقوله، ولو مابلّغش بنرجع لحجم الجودة اللي اتختارت.
+  String? _sizeProgress() {
+    final reported = item.totalBytes;
+    final total = (reported != null && reported > 0) ? reported : item.expectedBytes;
+    if (total == null || total <= 0) return null;
+    final percent = item.percent.isFinite ? item.percent.clamp(0.0, 100.0) : 0.0;
+    final done = (total * percent / 100.0).round().clamp(0, total);
+    return '${_sizeText(done)} من ${_sizeText(total)}';
+  }
+
+  static String _sizeText(int bytes) {
+    const units = <String>['بايت', 'ك.ب', 'م.ب', 'ج.ب'];
+    var value = bytes.toDouble();
+    var unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    final digits = (unit == 0 || value >= 100) ? 0 : 1;
+    return '${value.toStringAsFixed(digits)} ${units[unit]}';
   }
 }
 

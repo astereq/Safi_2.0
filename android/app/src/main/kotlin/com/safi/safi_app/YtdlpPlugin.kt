@@ -152,7 +152,17 @@ class YtdlpPlugin(
         const val POST_PROCESS_STALL_MS = 2_500L
 
         /// مطابقة السرعة في سطر yt-dlp: MiB/s أو MB/s أو B/s.
-        val SPEED_REGEX = Regex("(?:^|\\s)at\\s+~?(\\d+(?:\\.\\d+)?)\\s*([kKMGT]?)(i?)B/s(?:\\s|$)")
+        val SPEED_REGEX = Regex("(?:^|\\s)at\\s+~?\\s*(\\d+(?:\\.\\d+)?)\\s*([kKMGT]?)(i?)B/s(?:\\s|$)")
+
+        /// مطابقة الحجم الكلي في نفس سطر التقدّم: `of 12.34MiB` أو `of ~  1.05GiB`.
+        val TOTAL_BYTES_REGEX = Regex("(?:^|\\s)of\\s+~?\\s*(\\d+(?:\\.\\d+)?)\\s*([kKMGT]?)(i?)B(?=\\s|$)")
+
+        /// معامل المتوسط المتحرك للسرعة: بيخفّف الرعشة في الوقت المتبقي.
+        const val SPEED_EMA_ALPHA = 0.25
+
+        /// أقل سرعة نعتبر بيها الوقت المتبقي صادق (١ ك.ب/ث)، وأقصى وقت نعرضه (٢٤ ساعة).
+        const val MIN_ETA_SPEED_BPS = 1024.0
+        const val MAX_ETA_SECONDS = 24L * 60L * 60L
 
     }
 
@@ -1510,10 +1520,15 @@ class YtdlpPlugin(
             return null
         }
         val match = SPEED_REGEX.find(line) ?: return null
-        val value = match.groupValues[1].toDoubleOrNull() ?: return null
+        return scaleBytes(match.groupValues[1], match.groupValues[2], match.groupValues[3])
+    }
+
+    /// بيحوّل رقم ووحدة لبايت: MiB = 1024، وMB = 1000.
+    private fun scaleBytes(rawValue: String, unitPrefix: String, iecFlag: String): Long? {
+        val value = rawValue.toDoubleOrNull() ?: return null
         if (!value.isFinite() || value <= 0.0) return null
-        val base = if (match.groupValues[3] == "i") 1024.0 else 1000.0
-        val multiplier = when (match.groupValues[2].uppercase()) {
+        val base = if (iecFlag == "i") 1024.0 else 1000.0
+        val multiplier = when (unitPrefix.uppercase()) {
             "K" -> base
             "M" -> base * base
             "G" -> base * base * base
@@ -1522,6 +1537,32 @@ class YtdlpPlugin(
         }
         val bytes = (value * multiplier).toLong()
         return if (bytes > 0L) bytes else null
+    }
+
+    /// الحجم الكلي للستريم الشغّال من سطر yt-dlp، زي:
+    /// `[download]   1.2% of ~  1.05GiB at  3.21MiB/s ETA 05:32 (frag 3/120)`
+    private fun parseTotalBytes(line: String): Long? {
+        if (!line.contains("[download]") || line.contains("Destination:")) return null
+        val match = TOTAL_BYTES_REGEX.find(line) ?: return null
+        return scaleBytes(match.groupValues[1], match.groupValues[2], match.groupValues[3])
+    }
+
+    /// الوقت المتبقي من الحجم الكلي والسرعة المنعّمة. بيرجّع null بدل رقم
+    /// مضلّل لما مفيش حجم أو السرعة مش مبرّرة.
+    private fun computeEtaSeconds(
+        totalBytes: Long?,
+        percent: Double,
+        smoothedSpeed: Double?,
+    ): Long? {
+        if (totalBytes == null || totalBytes <= 0L) return null
+        if (smoothedSpeed == null || !smoothedSpeed.isFinite() || smoothedSpeed < MIN_ETA_SPEED_BPS) {
+            return null
+        }
+        if (!percent.isFinite() || percent < 0.0 || percent >= 100.0) return null
+        val remaining = totalBytes.toDouble() * ((100.0 - percent) / 100.0)
+        if (remaining <= 0.0) return null
+        val seconds = kotlin.math.ceil(remaining / smoothedSpeed).toLong()
+        return if (seconds in 1L..MAX_ETA_SECONDS) seconds else null
     }
 
     /// هل السطر ده من مرحلة المعالجة بعد التنزيل؟ ده مسار سريع بس: لو
@@ -1807,6 +1848,8 @@ class YtdlpPlugin(
                     var postProcessNotified = false
                     var executeFinished = false
                     var lastSpeed: Long? = null
+                    var emaSpeed: Double? = null
+                    var streamTotalBytes: Long? = null
                     var lastEmitAt = 0L
                     var lastEmittedPercent = -1.0
                     var stallRunnable: Runnable? = null
@@ -1827,6 +1870,7 @@ class YtdlpPlugin(
                         postProcessNotified = true
                         cancelStallLocked()
                         lastSpeed = null
+                        emaSpeed = null
                         val pair = when (postProcessKind) {
                             PostProcessKind.MERGE -> "merging" to "merge"
                             PostProcessKind.TRANSCODE -> "processing" to "transcode"
@@ -1864,18 +1908,34 @@ class YtdlpPlugin(
 
                     val response = try {
                         try {
-                            YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, line ->
+                            YoutubeDL.getInstance().execute(request, jobId) { progress, _, line ->
                                 if (line.isNotBlank()) note("engine> " + line)
                                 val parsedSpeed = parseSpeed(line)
+                                val parsedTotal = parseTotalBytes(line)
+                                val unknownSpeed = line.contains("Unknown B/s", ignoreCase = true)
                                 val postLine = isPostProcessOutput(line, postProcessKind)
 
                                 var postPayload: Map<String, Any?>? = null
                                 var progressPayload: Map<String, Any?>? = null
                                 var notifyPercent: Int? = null
+                                var notifyEta = 0L
 
                                 synchronized(progressLock) {
                                     if (!executeFinished && stoppedJobs[jobId] == null) {
-                                        if (parsedSpeed != null) lastSpeed = parsedSpeed
+                                        if (parsedTotal != null) streamTotalBytes = parsedTotal
+                                        if (parsedSpeed != null) {
+                                            lastSpeed = parsedSpeed
+                                            val previous = emaSpeed
+                                            emaSpeed = if (previous == null || previous <= 0.0) {
+                                                parsedSpeed.toDouble()
+                                            } else {
+                                                SPEED_EMA_ALPHA * parsedSpeed +
+                                                    (1.0 - SPEED_EMA_ALPHA) * previous
+                                            }
+                                        } else if (unknownSpeed) {
+                                            lastSpeed = null
+                                            emaSpeed = null
+                                        }
 
                                         if (postLine) {
                                             postPayload = buildPostProcessPayloadLocked()
@@ -1888,6 +1948,11 @@ class YtdlpPlugin(
                                             // تفضل بتقول بيدمج وهو بينزّل.
                                             val wasPost = postProcessNotified
                                             cancelStallLocked()
+                                            // ستريم جديد (الصوت بعد الفيديو): حجم
+                                            // وسرعة الستريم اللي فات مش بتاعته.
+                                            streamTotalBytes = null
+                                            lastSpeed = null
+                                            emaSpeed = null
                                             if (wasPost) {
                                                 postProcessNotified = false
                                                 lastStage = "download"
@@ -1896,8 +1961,9 @@ class YtdlpPlugin(
                                                     "jobId" to jobId,
                                                     "status" to "downloading",
                                                     "percent" to 0.0,
-                                                    "eta" to 0L,
-                                                    "speed" to lastSpeed,
+                                                    "eta" to null,
+                                                    "speed" to null,
+                                                    "totalBytes" to null,
                                                 )
                                             }
                                         } else if (progress >= 0f) {
@@ -1919,6 +1985,11 @@ class YtdlpPlugin(
 
                                             if (!postProcessNotified) {
                                                 val clamped = progress.toDouble().coerceIn(0.0, 100.0)
+                                                val computedEta = computeEtaSeconds(
+                                                    streamTotalBytes,
+                                                    clamped,
+                                                    emaSpeed,
+                                                )
                                                 val now = SystemClock.elapsedRealtime()
                                                 val hitHundred =
                                                     clamped >= 100.0 && lastEmittedPercent < 100.0
@@ -1932,14 +2003,16 @@ class YtdlpPlugin(
                                                         "jobId" to jobId,
                                                         "status" to "downloading",
                                                         "percent" to clamped,
-                                                        "eta" to etaInSeconds,
+                                                        "eta" to computedEta,
                                                         "speed" to lastSpeed,
+                                                        "totalBytes" to streamTotalBytes,
                                                     )
                                                 }
                                                 val percent = progress.toInt().coerceIn(0, 100)
                                                 if (percent != lastNotified && percent % 2 == 0) {
                                                     lastNotified = percent
                                                     notifyPercent = percent
+                                                    notifyEta = computedEta ?: 0L
                                                 }
                                             }
                                         }
@@ -1952,7 +2025,7 @@ class YtdlpPlugin(
                                     progressPayload?.let { emit(it) }
                                 }
                                 notifyPercent?.let {
-                                    DownloadService.update(context, jobId, it, etaInSeconds)
+                                    DownloadService.update(context, jobId, it, notifyEta)
                                 }
                             }
                         } finally {
@@ -2100,7 +2173,8 @@ class YtdlpPlugin(
                             "jobId" to jobId,
                             "status" to "downloading",
                             "percent" to 0.0,
-                            "eta" to 0L,
+                            "eta" to null,
+                            "totalBytes" to null,
                             "fallback" to true,
                         )
                     )
