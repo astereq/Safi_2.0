@@ -42,8 +42,11 @@ class UpdateResult {
 /// بالتاريخ ولا بالاسم. ولو الرقم مش موجود في صفحة الإصدارات، الفحص بيقول
 /// إنه فشل بدل ما يدّعي إن التطبيق محدّث.
 class UpdateService {
+  /// التحديث بيتقرا من ريبو النسخة بتاعتنا، مش من ريبو المشروع الأصلي.
+  /// الأصلي بيصدر نسخ بأرقام بناء مختلفة تمامًا، فالمقارنة بيه كانت بتقول
+  /// «فيه أحدث» على طول.
   static const String releasesUrl =
-      'https://api.github.com/repos/gamalnasserr7-lang/Safi/releases/latest';
+      'https://api.github.com/repos/astereq/Safi_2.0/releases/latest';
 
   static final RegExp _versionCodePattern = RegExp(r'versionCode:\s*(\d+)');
 
@@ -108,11 +111,23 @@ class UpdateService {
         );
       }
       // المقارنة برقم البناء، لأن رقم الـAPK نفسه فيه إزاحة المعمارية.
-      final currentBuild = buildNumberOf(current);
-      final newer = info.versionCode > current || info.versionCode > currentBuild;
+      // المقارنة برقم البناء على الناحيتين. لو الإصدار مكتوب فيه رقم كامل
+      // بإزاحة المعمارية (2018 مثلًا) والجهاز 17، المقارنة الخام بتقول «فيه
+      // أحدث» على طول، والكارت يفضل يزنّ على نفس النسخة المتثبتة.
+      final newer = buildNumberOf(info.versionCode) > buildNumberOf(current);
       return UpdateResult(
         newer ? UpdateCheckStatus.available : UpdateCheckStatus.upToDate,
         info: info,
+      );
+    } on HttpException catch (error) {
+      // ٤٠٤ معناها إن الريبو لسه مافيهوش إصدار منشور: ده مش فشل، ده «مفيش
+      // تحديث». أول ما ينشر إصدار، الفحص بيشتغل لوحده.
+      if (error.message.contains('404')) {
+        return const UpdateResult(UpdateCheckStatus.upToDate);
+      }
+      return const UpdateResult(
+        UpdateCheckStatus.failed,
+        error: 'تعذّر التحقق من التحديث. اتأكد من النت.',
       );
     } catch (_) {
       return const UpdateResult(

@@ -11,6 +11,7 @@ import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.Stream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.VideoStream
 import java.net.HttpURLConnection
@@ -35,13 +36,23 @@ object NativeYoutubeExtractor {
                 connectTimeout = 20_000
                 readTimeout = 25_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", USER_AGENT)
             }
+            // مستخدم واحد بس في الطلب. لو NewPipe بعت User-Agent بتاعه وسيبنا
+            // الافتراضي كمان، الطلب بيروح فيه اتنين مختلفين، وجوجل بترد عليه
+            // بالتعليق أو بالرفض بدل ما تبعت البيانات.
+            var userAgentSet = false
             for ((name, values) in request.headers()) {
                 for (value in values) {
-                    connection.addRequestProperty(name, value)
+                    if (name.equals("User-Agent", ignoreCase = true)) {
+                        if (userAgentSet) continue
+                        connection.setRequestProperty(name, value)
+                        userAgentSet = true
+                    } else {
+                        connection.addRequestProperty(name, value)
+                    }
                 }
             }
+            if (!userAgentSet) connection.setRequestProperty("User-Agent", USER_AGENT)
             val body = request.dataToSend()
             if (body != null && body.isNotEmpty()) {
                 connection.doOutput = true
@@ -100,10 +111,18 @@ object NativeYoutubeExtractor {
     private fun suffixOf(format: MediaFormat?): String =
         format?.suffix?.lowercase() ?: ""
 
+    /// الرابط اللي يتحمّل بـRange هو رابط ميديا مباشر. الـmanifest بتاع HLS
+    /// والبث المباشر مش ملف، والتحميل عليه بيرجع نص مش فيديو.
+    private fun downloadable(stream: Stream, url: String?): Boolean {
+        if (url.isNullOrBlank() || !stream.isUrl) return false
+        val method = stream.deliveryMethod?.name ?: ""
+        return method != "HLS" && method != "LIVE" && method != "LIVE_STREAM"
+    }
+
     private fun toPayload(info: StreamInfo): Map<String, Any?> {
         var bestAudio: AudioStream? = null
         for (audio in info.audioStreams) {
-            if (audio.content.isNullOrBlank()) continue
+            if (!downloadable(audio, audio.content)) continue
             val isM4a = suffixOf(audio.format) == "m4a"
             val bestM4a = bestAudio != null && suffixOf(bestAudio.format) == "m4a"
             if (bestAudio == null ||
@@ -117,13 +136,13 @@ object NativeYoutubeExtractor {
 
         val byHeight = LinkedHashMap<Int, VideoStream>()
         for (video in info.videoStreams) {
-            if (video.content.isNullOrBlank()) continue
+            if (!downloadable(video, video.content)) continue
             val height = resolutionHeight(video.resolution)
             if (height <= 0) continue
             byHeight[height] = video
         }
         for (video in info.videoOnlyStreams) {
-            if (video.content.isNullOrBlank()) continue
+            if (!downloadable(video, video.content)) continue
             val height = resolutionHeight(video.resolution)
             if (height <= 0) continue
             if (byHeight.containsKey(height)) continue
@@ -144,7 +163,9 @@ object NativeYoutubeExtractor {
                     "sub" to parts.joinToString(" · "),
                     "kind" to "video",
                     "height" to height,
-                    "formatId" to height.toString(),
+                    // yt-dlp بيتعامل بالـitag. لما بعتنا الارتفاع ("720") كان
+                    // بيدور على صيغة اسمها 720 مالهاش وجود ويفشل فورًا.
+                    "formatId" to video.itag.takeIf { it > 0 }?.toString(),
                     "hasAudio" to hasAudio,
                     "playUrl" to if (hasAudio) video.content else null,
                     "streamUrl" to video.content,

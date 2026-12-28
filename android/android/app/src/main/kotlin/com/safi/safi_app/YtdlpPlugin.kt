@@ -2037,12 +2037,21 @@ class YtdlpPlugin(
             lastEmitAt = now
         }
 
+        fun hostOf(raw: String): String =
+            try {
+                java.net.URL(raw).host ?: "?"
+            } catch (t: Throwable) {
+                "?"
+            }
+
         fun fetch(url: String, dest: File): Boolean {
-            val chunk = 2L * 1024L * 1024L
+            // قطعة أكبر = اتصالات أقل على نفس كمية البيانات.
+            val chunk = 8L * 1024L * 1024L
             if (dest.exists()) dest.delete()
             var pos = 0L
             var total = -1L
             var attempts = 0
+            var totalFailures = 0
             while (true) {
                 if (stoppedJobs[jobId] != null) return false
                 if (total > 0L && pos >= total) return true
@@ -2054,6 +2063,9 @@ class YtdlpPlugin(
                         setRequestProperty("User-Agent", ua)
                         setRequestProperty("Accept-Language", "en-US,en;q=0.9")
                         setRequestProperty("Range", "bytes=" + pos + "-" + end)
+                        // بنكتب البايتات في الملف زي ما بتيجي، فالضغط ممنوع.
+                        setRequestProperty("Accept-Encoding", "identity")
+                        setRequestProperty("Connection", "keep-alive")
                     }
                 } catch (t: Throwable) {
                     note("direct: open failed: " + t.javaClass.simpleName + ": " + (t.message ?: ""))
@@ -2061,19 +2073,30 @@ class YtdlpPlugin(
                 }
                 try {
                     val code = connection.responseCode
-                    if (code == 416) return true
+                    // 416 معناها إن المدى اللي طلبناه بعد آخر الملف: خلاص، مش خطأ.
+                    // بس لو لسه فيه بايتات ناقصة، معناها حاجة تانية وبنكمل عادي.
+                    if (code == 416) return pos > 0L && (total <= 0L || pos >= total)
                     if (code != 200 && code != 206) {
                         note("direct: http " + code)
                         return false
+                    }
+                    // سيرفر تجاهل الرينج ورد 200 يعني بيبعت من أول الملف. لو كنا
+                    // في النص، اللزق فوق القديم بيخرّب الملف، فبنبدأ من الصفر.
+                    val append = if (code == 200 && pos > 0L) {
+                        loaded = (loaded - pos).coerceAtLeast(0L)
+                        pos = 0L
+                        false
+                    } else {
+                        pos > 0L
                     }
                     if (total <= 0L) {
                         val range = connection.getHeaderField("Content-Range")
                         if (range != null && range.contains('/')) {
                             total = range.substringAfterLast('/').trim().toLongOrNull() ?: -1L
                         }
-                        if (total <= 0L) {
+                        if (total <= 0L && code == 200) {
                             val length = connection.contentLengthLong
-                            if (length > 0L) total = pos + length
+                            if (length > 0L) total = length
                         }
                         if (total > 0L) {
                             val combined = loaded + (total - pos)
@@ -2081,7 +2104,7 @@ class YtdlpPlugin(
                         }
                     }
                     val input = connection.inputStream
-                    val output = java.io.FileOutputStream(dest, true)
+                    val output = java.io.FileOutputStream(dest, append)
                     try {
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
@@ -2106,15 +2129,20 @@ class YtdlpPlugin(
                             // نفس الحاجة.
                         }
                     }
+                    // قطعة عدّت: نرجع العدّاد صفر. من غير كده تقطيع واحد واقع
+                    // في النص بيلغي تنزيل نزل منه معظم الملف.
+                    attempts = 0
                 } catch (t: Throwable) {
                     attempts++
+                    totalFailures++
                     note(
-                        "direct: chunk " + attempts + " failed: " +
+                        "direct: chunk " + attempts + " failed at pos=" + pos +
+                            " loaded=" + loaded + " host=" + hostOf(url) + ": " +
                             t.javaClass.simpleName + ": " + (t.message ?: ""),
                     )
-                    if (attempts >= 4) return false
+                    if (attempts >= 3 || totalFailures >= 12) return false
                     try {
-                        Thread.sleep(900)
+                        Thread.sleep(900L * attempts)
                     } catch (i: InterruptedException) {
                         return false
                     }
