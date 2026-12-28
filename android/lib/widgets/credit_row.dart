@@ -2,27 +2,45 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
-/// توقيع التطبيق في آخر «عن التطبيق»: «Made by» باللاتيني، وجنبه لوحة ذهبية
-/// فيها اسم صاحب التطبيق بالعربي، بإطار رفيع وعلامات أركان هندسية.
+/// توقيع التطبيق في آخر «عن التطبيق»: «Developed by» وتحتها لوحة لكل واحد من
+/// أصحاب المشروع، بإطار ذهبي رفيع وعلامات أركان هندسية.
+///
+/// اللوحات في Wrap مش في Row: الاسمين مع بعض أطول من عرض شاشة صغيرة، والـWrap
+/// بينزلهم سطر تاني بدل ما يطلع overflow.
 class CreditRow extends StatelessWidget {
-  const CreditRow({super.key, this.name = 'Gamal Nasser Gamal'});
+  const CreditRow({
+    super.key,
+    this.label = 'Developed by',
+    this.names = const <String>['Saeed Ebrahim', 'Gamal Nasser Gamal'],
+  });
 
-  final String name;
+  final String label;
+  final List<String> names;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        textDirection: TextDirection.ltr,
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          const Text(
-            'Made by',
-            style: TextStyle(fontSize: 10.5, color: SafiColors.muted, letterSpacing: 0.6),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 10.5,
+              color: SafiColors.muted,
+              letterSpacing: 0.6,
+            ),
           ),
-          const SizedBox(width: 9),
-          _CreditPlate(name: name),
+          const SizedBox(height: 9),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              for (final name in names) _CreditPlate(name: name),
+            ],
+          ),
         ],
       ),
     );
