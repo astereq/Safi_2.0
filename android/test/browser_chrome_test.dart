@@ -127,6 +127,8 @@ void main() {
   testWidgets('«المزيد» في الرئيسية بيفتح المتصفح الداخلي', (tester) async {
     var browser = 0;
     var settings = 0;
+    var youtubeTab = 0;
+    var openedSite = '';
     await tester.pumpWidget(
       MaterialApp(
         home: Directionality(
@@ -147,10 +149,11 @@ void main() {
               onFolderTap: () {},
               onOpenDownloads: () {},
               isDemo: false,
-              onOpenSite: (_) {},
+              onOpenSite: (url) => openedSite = url,
               onAudioMode: () {},
               onOpenBrowser: () => browser++,
               onSearch: () {},
+              onYoutubeTab: () => youtubeTab++,
               searching: false,
               searchResults: const [],
               onPickResult: (_) {},
@@ -170,5 +173,12 @@ void main() {
     await tester.pump();
     expect(browser, 1);
     expect(settings, 0);
+
+    // تبويب يوتيوب بيفتح بحث صافي: مفيش أي رابط يوتيوب بيتبعت للمتصفح.
+    await tester.tap(find.text('YouTube').first);
+    await tester.pump();
+    expect(youtubeTab, 1);
+    expect(openedSite, isEmpty);
+    expect(browser, 1);
   });
 }

@@ -116,4 +116,14 @@ void main() {
       expect(botChallengeMessage(null), isNull);
     });
   });
+
+  test('رسالة البوت بالعربي اللي جاية من الكوتلن بتتحوّل لنفس السطر الواحد', () {
+    // النص ده بالحرف اللي الكوتلن بيبعته في مسار البحث.
+    const fromKotlin = 'يوتيوب طلب تأكيد إنك مش بوت. حدّث المحرك من الإعدادات، واستنى شوية، وجرّب تاني.';
+    final mapped = botChallengeMessage(fromKotlin);
+    expect(mapped, isNotNull);
+    expect(mapped, contains('VPN'));
+    // ومفيش ازدواج: نفس السطر مهما كانت اللغة اللي جاية منها.
+    expect(mapped, botChallengeMessage('Sign in to confirm you are not a bot'));
+  });
 }

@@ -419,7 +419,9 @@ class YtdlpPlugin(
             result.error("BAD_QUERY", "اكتب كلمة أو اسم للبحث.", null)
             return
         }
-        val limit = (call.argument<Int>("limit") ?: 10).coerceIn(1, 25)
+        // سقف البحث في الواجهة ٦٠ نتيجة (search_window.dart)؛ القص هنا كان
+        // ٢٥ فكان بيقطع الصفحة الأولى قبل ما تخلص ويوقف «هات كمان».
+        val limit = (call.argument<Int>("limit") ?: 10).coerceIn(1, 60)
         searchWorker.execute {
             val payload: Map<String, Any?> = try {
                 ensureInit()

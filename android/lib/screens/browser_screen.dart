@@ -3,41 +3,33 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/browser_policy.dart';
-import '../services/youtube_chrome_hide.dart';
 import '../theme/app_theme.dart';
 import '../widgets/browser_chrome.dart';
 
-/// يوتيوب نفسه جوّه التطبيق.
+/// المتصفح الداخلي: «المزيد» بيفتح أي موقع بنفس الشريط السفلي.
 ///
-/// اللي بيشغّل الفيديو هنا هو يوتيوب في الويب، مش محرك التنزيل: مفيش أي
-/// حاجة في المسار ده بتعدّي على المحرك ولا على فحص رابط. لو الصفحة بتفتح
-/// في متصفح الجهاز، بتفتح هنا بنفس الشكل، وبالشريط السفلي بتاع التطبيق
-/// ظاهر تحتها.
+/// يوتيوب مالوش صفحة هنا: البحث والنتايج في واجهة صافي، وأي رابط بتاعه
+/// بيودّي على البحث من `siteRouteFor`.
 class YoutubeBrowserScreen extends StatefulWidget {
   const YoutubeBrowserScreen({
     super.key,
+    required this.title,
     required this.onOpenExternal,
     required this.onClose,
     this.initialUrl,
-    this.title = 'يوتيوب',
-    this.startMode = BrowserStartMode.address,
   });
 
-  /// بيفتح نفس الصفحة في متصفح الجهاز (كروم): مسار بديل، مش بديل للصفحة.
-  final ValueChanged<String> onOpenExternal;
-
-  /// إغلاق المتصفح والرجوع للتطبيق.
-  final VoidCallback onClose;
-
-  /// العنوان اللي المتصفح بيفتحه على طول. null يعني صفحة بداية فيها مكان
-  /// تكتب فيه أي موقع (مسار «المزيد»).
-  final String? initialUrl;
-
-  /// اسم الموقع اللي بيظهر في الشريط العلوي.
+  /// عنوان الشريط العلوي.
   final String title;
 
-  /// صفحة البداية: عنوان أي موقع، أو بحث يوتيوب (من غير صفحة رئيسية).
-  final BrowserStartMode startMode;
+  /// الرابط اللي الصفحة بدأت بيه، أو null لو هتبدأ من صفحة البداية.
+  final String? initialUrl;
+
+  /// فتح نفس الرابط في متصفح الجهاز.
+  final ValueChanged<String> onOpenExternal;
+
+  /// قفل المتصفح والرجوع للتطبيق.
+  final VoidCallback onClose;
 
   @override
   State<YoutubeBrowserScreen> createState() => _YoutubeBrowserScreenState();
@@ -85,8 +77,7 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
             _syncCanGoBack();
           },
           onPageFinished: (url) {
-            _hideYoutubeChrome();
-            if (!mounted) return;
+                    if (!mounted) return;
             setState(() {
               _loading = false;
               _painted = true;
@@ -156,32 +147,10 @@ class _YoutubeBrowserScreenState extends State<YoutubeBrowserScreen> {
   }
 
   Widget _startPanel() {
-    if (widget.startMode == BrowserStartMode.youtubeSearch) {
-      return BrowserStartPanel(
-        onSubmit: _startFrom,
-        heading: youtubeStartHeading,
-        explanation: youtubeStartExplanation,
-        hint: youtubeStartHint,
-        buttonLabel: 'ابحث',
-        transform: BrowserStartPanelState.youtubeTarget,
-      );
-    }
     return BrowserStartPanel(
       onSubmit: _startFrom,
       fieldDirection: TextDirection.ltr,
     );
-  }
-
-  /// بيشيل هيكل يوتيوب (الشريط العلوي وشريط التنقّل ورفوف الريلز) من
-  /// الصفحة. شكلي بحت: لو يوتيوب غيّرت أسماء عناصرها بيرجع يبان، والصفحة
-  /// نفسها مابتتأثرش.
-  void _hideYoutubeChrome() {
-    final controller = _controller;
-    final url = _currentUrl;
-    if (controller == null || url == null) return;
-    final uri = Uri.tryParse(url);
-    if (uri == null || !isYoutubeHost(uri.host)) return;
-    controller.runJavaScript(hideYoutubeChromeScript);
   }
 
   void _reload() {
@@ -252,6 +221,4 @@ enum BrowserStartMode {
   /// «المزيد»: عنوان أي موقع.
   address,
 
-  /// يوتيوب: بحث بس، من غير صفحة رئيسية.
-  youtubeSearch,
 }

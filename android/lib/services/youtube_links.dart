@@ -155,10 +155,14 @@ String fetchedCountLabel(int count) => count == 1 ? 'فيديو واحد' : '$co
 String? botChallengeMessage(String? raw) {
   final text = (raw ?? '').toLowerCase();
   if (text.isEmpty) return null;
+  // نفس الحالة ممكن توصل بالعربي من الكوتلن (رسالة المحرك عن تأكيد البوت)
+  // أو بالإنجليزي من رد المحرك الخام. الاتنين بيرجعوا نفس السطر الواحد.
   final looksLikeBot = text.contains('confirm you') ||
       text.contains('not a bot') ||
       text.contains('sign in to confirm') ||
-      text.contains('cookies');
+      text.contains('cookies') ||
+      text.contains('تأكيد إنك مش بوت') ||
+      text.contains('مش روبوت');
   if (!looksLikeBot) return null;
   return 'يوتيوب طلب تأكيد إنك مش بوت. استنى شوية وافتح الرابط تاني، ولو VPN شغّال اقفله، وحدّث المحرك من الإعدادات لو المشكلة فضلت.';
 }

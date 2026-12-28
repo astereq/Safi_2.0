@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../format_utils.dart';
 import '../models/models.dart';
+import '../services/search_window.dart';
 import '../services/ytdlp_service.dart';
 import '../services/youtube_links.dart';
 import '../theme/app_theme.dart';
@@ -234,7 +235,7 @@ class _YoutubeScreenState extends State<YoutubeScreen> {
       _stage = YoutubeStage.loading;
     });
     try {
-      final results = await widget.searchVideos(query, 25);
+      final results = await widget.searchVideos(query, searchPageSize);
       if (!mounted) return;
       final videos = results.map(YoutubeVideo.fromSearchResult).toList();
       setState(() {

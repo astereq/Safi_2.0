@@ -244,16 +244,8 @@ class _FailurePanel extends StatelessWidget {
   }
 }
 
-/// صفحة البداية جوّه المتصفح: مكان يكتب فيه المستخدم قبل أي صفحة تتحمّل.
-///
-/// ليها وضعين: «المزيد» بيفتح أي موقع بالعنوان، ويوتيوب بيدوّر بس - الصفحة
-/// الرئيسية بتاعة يوتيوب فيها فيديوهات جاهزة، ومفيش حاجة بتظهر قبل البحث.
-/// نسخة يوتيوب من صفحة البداية: بحث بس، مفيش صفحة رئيسية ولا فيديوهات
-/// جاهزة قبل ما المستخدم يكتب.
-const String youtubeStartHeading = 'ابحث في يوتيوب';
-const String youtubeStartExplanation = 'اكتب كلمة البحث، وهتفتح نتايجها هنا في نفس المتصفح.';
-const String youtubeStartHint = 'اكتب اللي عايز تدوّر عليه';
-
+/// صفحة البداية جوّه المتصفح: مكان يكتب فيه المستخدم عنوان الموقع قبل أي
+/// صفحة تتحمّل. يوتيوب مالوش صفحة هنا: بحثه ونتايجه في واجهة صافي نفسها.
 class BrowserStartPanel extends StatefulWidget {
   const BrowserStartPanel({
     super.key,
@@ -306,17 +298,6 @@ class BrowserStartPanelState extends State<BrowserStartPanel> {
 
   /// بحث يوتيوب: الكلام بيتحوّل لصفحة نتايج. لو المستخدم لصق رابط يوتيوب
   /// كامل، بنفتحه زي ما هو بدل ما ندور عليه.
-  static String? youtubeTarget(String raw) {
-    final text = raw.trim();
-    if (text.isEmpty) return null;
-    final asUrl = text.contains('://') || text.contains('.') && !text.contains(' ');
-    if (asUrl) {
-      final url = normalize(text);
-      if (url != null && (url.contains('youtube.com') || url.contains('youtu.be'))) return url;
-    }
-    return 'https://m.youtube.com/results?search_query=${Uri.encodeQueryComponent(text)}';
-  }
-
   void _submit() {
     final raw = _controller.text;
     final url = (widget.transform ?? normalize)(raw);

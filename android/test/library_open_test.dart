@@ -1,0 +1,121 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:safi_app/models/models.dart';
+import 'package:safi_app/screens/downloads_screen.dart';
+import 'package:safi_app/services/subtitles.dart';
+import 'package:safi_app/services/ytdlp_service.dart';
+
+/// المكتبة: الملف اللي نزل بيتفتح جوّه التطبيق من صف «تم»، والمشغّل التاني
+/// اختيار صريح لوحده. ومفيش زرار بيعمل حاجة فاضية.
+DownloadItem _done({
+  String? savedPath = '/storage/emulated/0/Movies/Safi/v.mp4',
+  String? subtitlePath,
+}) =>
+    DownloadItem(
+      id: 'a',
+      title: 'فيديو',
+      label: '720p · MP4',
+      phase: DownloadPhase.done,
+      savedPath: savedPath,
+      subtitlePath: subtitlePath,
+      subtitleTracks: const <SubtitleTrack>[
+        SubtitleTrack(code: 'ar', name: 'Arabic', url: 'https://example.com/ar.vtt'),
+      ],
+      percent: 1,
+    );
+
+Future<void> _pumpLibrary(WidgetTester tester, List<DownloadItem> items,
+    {required void Function(DownloadItem) onOpen,
+    required void Function(DownloadItem) onOpenExternal,
+    void Function(DownloadItem)? onSubtitle}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: DownloadsScreen(
+            folders: SaveFolders.fallback,
+            items: items,
+            onCancel: (_) {},
+            onRemove: (_) {},
+            onRetry: (_) {},
+            onOpen: onOpen,
+            onOpenExternal: onOpenExternal,
+            onShare: (_) {},
+            onOpenFolder: (_) {},
+            onPause: (_) {},
+            onResume: (_) {},
+            onMoveUp: (_) {},
+            onMoveDown: (_) {},
+            onSubtitle: onSubtitle ?? (_) {},
+            canMoveUp: (_) => false,
+            canMoveDown: (_) => false,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
+void main() {
+  testWidgets('«فتح» في المكتبة بيفتح جوّه التطبيق، مش برّه', (tester) async {
+    final opened = <DownloadItem>[];
+    final external = <DownloadItem>[];
+    final item = _done();
+    await _pumpLibrary(tester, <DownloadItem>[item],
+        onOpen: opened.add, onOpenExternal: external.add);
+
+    await tester.tap(find.text('فتح'));
+    await tester.pump();
+
+    expect(opened.length, 1);
+    expect(opened.single.id, 'a');
+    expect(external, isEmpty);
+  });
+
+  testWidgets('المشغّل التاني موجود كاختيار صريح لوحده', (tester) async {
+    final external = <DownloadItem>[];
+    await _pumpLibrary(tester, <DownloadItem>[_done()],
+        onOpen: (_) {}, onOpenExternal: external.add);
+
+    expect(find.text('مشغّل تاني'), findsOneWidget);
+    await tester.tap(find.text('مشغّل تاني'));
+    await tester.pump();
+    expect(external.length, 1);
+  });
+
+  testWidgets('ملف نزل من غير مسار معروف: مفيش زرار فتح بيكدب', (tester) async {
+    final opened = <DownloadItem>[];
+    await _pumpLibrary(tester, <DownloadItem>[_done(savedPath: null)],
+        onOpen: opened.add, onOpenExternal: (_) {});
+
+    // الصف بيفضل موجود في المكتبة، لكن مفيش «فتح» ولا «مشاركة» من غير مسار.
+    expect(find.text('فيديو'), findsOneWidget);
+    expect(find.text('فتح'), findsNothing);
+    expect(find.text('مشاركة'), findsNothing);
+    expect(find.text('المجلد'), findsOneWidget);
+    expect(opened, isEmpty);
+  });
+
+  testWidgets('ترجمة اتحفظت: الشيب بيبان وزرار الترجمة بيختفي', (tester) async {
+    await _pumpLibrary(
+      tester,
+      <DownloadItem>[_done(subtitlePath: 'Movies/Safi/v.ar.vtt')],
+      onOpen: (_) {},
+      onOpenExternal: (_) {},
+    );
+
+    expect(find.text('الترجمة معاها'), findsOneWidget);
+    expect(find.text('ترجمة'), findsNothing);
+  });
+
+  testWidgets('من غير ترجمة محفوظة: زرار الترجمة بيظهر', (tester) async {
+    await _pumpLibrary(tester, <DownloadItem>[_done()],
+        onOpen: (_) {}, onOpenExternal: (_) {}, onSubtitle: (_) {});
+
+    expect(find.text('ترجمة'), findsOneWidget);
+    expect(find.text('الترجمة معاها'), findsNothing);
+  });
+}

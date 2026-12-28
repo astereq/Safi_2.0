@@ -42,6 +42,10 @@ Future<void> showFormatSheet({
   // الترجمة اللي المستخدم اختارها مع التنزيل. null = بدون.
   bool subtitleOpen = false;
   SubtitleTrack? subtitleChoice;
+  // فيديوهات يوتيوب بترجّع أحيانًا ١٦٠ لغة تلقائية. بنعرض أول ١٢ بس
+  // وورا زرار «كل اللغات»، عشان الشيت مايبقاش لستة مالهاش آخر.
+  bool subtitleAll = false;
+  const int subtitleShown = 12;
   // حالة التجهيز للمشاهدة: بيتجهّز دلوقتي، نسبته، وخطأه لو فشل.
   bool preparing = false;
   double? preparePercent;
@@ -431,7 +435,12 @@ Future<void> showFormatSheet({
                                     subtitleOpen = false;
                                   }),
                                 ),
-                                for (final track in live.subtitles)
+                                for (final track in _visibleTracks(
+                                  live.subtitles,
+                                  all: subtitleAll,
+                                  limit: subtitleShown,
+                                  chosen: subtitleChoice,
+                                ))
                                   _SubtitleChoice(
                                     label: track.label,
                                     selected: subtitleChoice?.code == track.code,
@@ -439,6 +448,12 @@ Future<void> showFormatSheet({
                                       subtitleChoice = track;
                                       subtitleOpen = false;
                                     }),
+                                  ),
+                                if (!subtitleAll && live.subtitles.length > subtitleShown)
+                                  _SubtitleChoice(
+                                    label: 'كل اللغات (${live.subtitles.length})',
+                                    selected: false,
+                                    onTap: () => setSheetState(() => subtitleAll = true),
                                   ),
                               ],
                               const SizedBox(height: 4),
@@ -863,4 +878,18 @@ class _SubtitleChoice extends StatelessWidget {
       ),
     );
   }
+}
+
+/// اللغات اللي بتتعرض في الشيت: أول `limit`، ومعاها الاختيار الحالي لو كان
+/// برّه الأول، عشان اللي اختار لغة مايلاقيهاش ضاعت.
+List<SubtitleTrack> _visibleTracks(
+  List<SubtitleTrack> tracks, {
+  required bool all,
+  required int limit,
+  SubtitleTrack? chosen,
+}) {
+  if (all || tracks.length <= limit) return tracks;
+  final head = tracks.take(limit).toList();
+  if (chosen != null && !head.any((track) => track.code == chosen.code)) head.add(chosen);
+  return head;
 }

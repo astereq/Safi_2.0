@@ -10,11 +10,15 @@ class SearchField extends StatefulWidget {
     required this.onSubmitted,
     required this.onChanged,
     required this.busy,
+    this.focusNode,
   });
 
   final ValueChanged<String> onSubmitted;
   final ValueChanged<String> onChanged;
   final bool busy;
+
+  /// المؤشر: تبويب «يوتيوب» بيحطّه هنا، لأن البحث هو سطح يوتيوب في صافي.
+  final FocusNode? focusNode;
 
   @override
   State<SearchField> createState() => _SearchFieldState();

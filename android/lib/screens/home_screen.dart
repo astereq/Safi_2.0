@@ -35,8 +35,11 @@ class HomeScreen extends StatelessWidget {
     this.updateAvailable = false,
     this.onOpenSettings,
     required this.onSearch,
+    required this.onYoutubeTab,
+    this.searchFocus,
     required this.searching,
     required this.searchResults,
+    this.searchQuery = '',
     required this.onPickResult,
     required this.onDownloadResult,
     required this.onLoadMore,
@@ -69,8 +72,17 @@ class HomeScreen extends StatelessWidget {
   /// «المزيد»: بيفتح يوتيوب جوّه التطبيق (متصفح داخلي بالشريط السفلي).
   final VoidCallback onOpenBrowser;
   final VoidCallback onSearch;
+
+  /// تبويب «يوتيوب»: بيودّي على بحث صافي، مش على صفحة يوتيوب.
+  final VoidCallback onYoutubeTab;
+
+  /// مؤشر خانة البحث.
+  final FocusNode? searchFocus;
   final bool searching;
   final List<SearchResult> searchResults;
+
+  /// آخر كلمة بحث. بتفرّق بين «لسه مابحثناش» و«بحثنا ومفيش نتايج».
+  final String searchQuery;
   final ValueChanged<SearchResult> onPickResult;
   final ValueChanged<SearchResult> onDownloadResult;
   final VoidCallback onLoadMore;
@@ -121,7 +133,7 @@ class HomeScreen extends StatelessWidget {
             const SizedBox(height: 14),
             _Tabs(
               onSearch: onSearch,
-              onYouTube: () => onOpenSite('https://www.youtube.com'),
+              onYouTube: onYoutubeTab,
               onMusic: onAudioMode,
               onMore: onOpenBrowser,
             ),
@@ -132,6 +144,7 @@ class HomeScreen extends StatelessWidget {
               onSubmitted: onFetch,
               onChanged: onUrlChanged,
               busy: probing,
+              focusNode: searchFocus,
             ),
             _YoutubeCard(onOpen: onOpenYoutube),
             if (isDemo || kIsWeb) const _DemoBanner(),
@@ -149,6 +162,31 @@ class HomeScreen extends StatelessWidget {
                     SizedBox(width: 8),
                     Text('بيدوّر…', style: TextStyle(fontSize: 11.5, color: SafiColors.muted)),
                   ],
+                ),
+              ),
+            // بحث خلص ومفيش نتايج: السطر بيفضل على الشاشة، مش سناك بيختفي.
+            if (!searching && searchResults.isEmpty && searchQuery.isNotEmpty && error == null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.04),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: SafiColors.line),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.search_off_rounded, size: 17, color: SafiColors.muted),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'مفيش نتايج لـ«$searchQuery». جرّب كلمة تانية أو الصق رابط الفيديو.',
+                          style: SafiText.meta.copyWith(fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             if (!searching && searchResults.isNotEmpty)

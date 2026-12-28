@@ -102,6 +102,25 @@ bool isYoutubeHost(String host) {
       value.endsWith('.youtu.be');
 }
 
+/// الرابط ده بتاع يوتيوب؟ بيقبل الشكل الكامل والقصير (`youtu.be`) ومن غير
+/// `https://`، لأن اللي بيتكتب في الشريط أو بيتلصق مش دايمًا كامل.
+bool isYoutubeUrl(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return false;
+  final uri = Uri.tryParse(value.contains('://') ? value : 'https://$value');
+  if (uri == null || uri.host.isEmpty) return false;
+  return isYoutubeHost(uri.host);
+}
+
+/// وجهة الضغط على شريحة موقع.
+///
+/// يوتيوب مالوش صفحة جوّه صافي: البحث والنتايج من المحرك وواجهتنا، فشريحته
+/// بتودّي على البحث بتاعنا مش على المتصفح الداخلي. الباقي بيفتح في المتصفح.
+enum SiteRoute { safiSearch, browser }
+
+SiteRoute siteRouteFor(String url) =>
+    isYoutubeUrl(url) ? SiteRoute.safiSearch : SiteRoute.browser;
+
 /// الصفحة دي سطح يوتيوب ممنوع (الرئيسية، الريلز، الإعدادات...)؟
 ///
 /// القرار على شكل العنوان مش على شكل الصفحة: مش بيتأثر بتغيير يوتيوب

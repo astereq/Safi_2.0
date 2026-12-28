@@ -19,6 +19,7 @@ import 'screens/settings_screen.dart';
 import 'screens/youtube_screen.dart';
 import 'services/app_launcher.dart';
 import 'services/browser_policy.dart';
+import 'services/search_window.dart';
 import 'services/browser_sites.dart';
 import 'services/error_mapper.dart';
 import 'services/queue_manager.dart';
@@ -137,6 +138,10 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   bool _searchMore = false;
   bool _searchDone = false;
   List<SearchResult> _searchResults = <SearchResult>[];
+  // كام صفحة ورا بعض رجعت أقل من المطلوب. صفحة قصيرة واحدة مش دليل إن
+  // القايمة خلصت (المحرك بيسقط عناصر مكسورة)، فبنستنى التانية.
+  int _shortPages = 0;
+  final FocusNode _searchFocus = FocusNode();
   String? _engineVersion;
   DateTime? _engineUpdatedAt;
   bool _updatingEngine = false;
@@ -845,7 +850,12 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   ///
   /// المسار ده مابيلمسش محرك التنزيل خالص: الصفحة هي اللي بتشغّل الفيديو.
   /// أي تاب تاني في الشريط بيقفل المتصفح ويروح للتاب.
-  void _openBrowser({String? url, BrowserStartMode mode = BrowserStartMode.address}) {
+  void _openBrowser({String? url}) {
+    // حارس أخير: حتى لو حد نادى المتصفح برابط يوتيوب، مابيتحمّلش.
+    if (url != null && siteRouteFor(url) == SiteRoute.safiSearch) {
+      _focusSearch();
+      return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (routeContext) => Scaffold(
@@ -854,7 +864,6 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
             bottom: false,
             child: YoutubeBrowserScreen(
               initialUrl: url,
-              startMode: mode,
               title: siteTitleFor(url),
               onOpenExternal: _openExternal,
               onClose: () => Navigator.of(routeContext).maybePop(),
@@ -978,8 +987,8 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
     return _search(text);
   }
 
-  /// حجم الصفحة: ٣٠ نتيجة، وبعدها ٣٠ كمان كل ما المستخدم يوصل لآخر القايمة.
-  static const int _searchPage = 30;
+  /// حجم الصفحة وسقفها من `search_window.dart`: ٢٠ في الصفحة، ٦٠ أقصى.
+  static const int _searchPage = searchPageSize;
 
   Future<void> _search(String query) async {
     setState(() {
@@ -988,6 +997,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       _searchQuery = query;
       _searchResults = <SearchResult>[];
       _searchDone = false;
+      _shortPages = 0;
       _searchMore = false;
       _media = null;
       _mediaNotifier.value = null;
@@ -997,12 +1007,19 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _searchResults = results;
-        _searchDone = results.length < _searchPage;
+        _shortPages = results.length < _searchPage ? 1 : 0;
+        _searchDone = searchExhausted(
+          returned: results.length,
+          wanted: _searchPage,
+          shortStreak: _shortPages,
+        );
       });
       if (results.isEmpty && mounted) _snack('مفيش نتائج للبحث ده.');
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return;
-      setState(() => _error = error.message);
+      // لو المحرك قال «تأكيد إنك مش بوت» بنعرض نفس السطر الموحّد (بالعربي
+      // أو الإنجليزي)، بدل ما كل مسار يقول صيغة مختلفة.
+      setState(() => _error = botChallengeMessage(error.message) ?? error.message);
     } finally {
       if (mounted) setState(() => _searching = false);
     }
@@ -1011,7 +1028,7 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// نفس البحث بنافذة أكبر، وبنضيف الجديد بس. مفيش مسار بحث تاني.
   Future<void> _loadMoreResults() async {
     if (_searchMore || _searchDone || _searchQuery.isEmpty || _searching) return;
-    final wanted = _searchResults.length + _searchPage;
+    final wanted = nextSearchLimit(_searchResults.length);
     setState(() => _searchMore = true);
     try {
       final results = await _service.search(_searchQuery, limit: wanted);
@@ -1020,7 +1037,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
       final fresh = results.where((result) => !seen.contains(result.id)).toList();
       setState(() {
         _searchResults = <SearchResult>[..._searchResults, ...fresh];
-        _searchDone = fresh.isEmpty || results.length < wanted;
+        _shortPages = results.length < wanted ? _shortPages + 1 : 0;
+        _searchDone = fresh.isEmpty ||
+            searchExhausted(returned: results.length, wanted: wanted, shortStreak: _shortPages);
       });
     } on YtdlpUnavailable catch (error) {
       if (!mounted) return;
@@ -1416,11 +1435,26 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
   /// شرائح المواقع: كلها بتفتح جوّه التطبيق. يوتيوب بيفتح صفحة بحث بس -
   /// صفحته الرئيسية فيها فيديوهات جاهزة، ومفيش حاجة بتظهر قبل البحث.
   void _openSite(String url) {
-    if (url == youtubeBrowserHome) {
-      _openBrowser(mode: BrowserStartMode.youtubeSearch);
+    // يوتيوب مالوش صفحة جوّه صافي: أي رابط بتاعه بيودّي على بحثنا.
+    if (siteRouteFor(url) == SiteRoute.safiSearch) {
+      _focusSearch();
       return;
     }
     _openBrowser(url: url);
+  }
+
+  /// البحث هو سطح يوتيوب في صافي: بنفضّي نتايج قديمة وبنحط المؤشر في الخانة،
+  /// فمفيش صفحة يوتيوب تتحمّل ولا حد يعلق جوّاها.
+  void _focusSearch() {
+    setState(() {
+      _searchResults = <SearchResult>[];
+      _searchQuery = '';
+      _searchDone = false;
+      _media = null;
+      _mediaNotifier.value = null;
+      _error = null;
+    });
+    _searchFocus.requestFocus();
   }
 
   /// فتح نفس الرابط في متصفح الجهاز: المسار البديل الوحيد من جوّه المتصفح.
@@ -1770,6 +1804,9 @@ class _RootShellState extends State<RootShell> with WidgetsBindingObserver {
                 }),
                 searching: _searching,
                 searchResults: _searchResults,
+                searchQuery: _searchQuery,
+                onYoutubeTab: _focusSearch,
+                searchFocus: _searchFocus,
                 onPickResult: _pickResult,
                 onDownloadResult: _downloadResult,
                 busyResultId: _busyResultId,

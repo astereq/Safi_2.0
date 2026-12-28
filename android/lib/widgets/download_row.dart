@@ -336,17 +336,22 @@ class DownloadRow extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(
-                child: _Primary(
-                  icon: Icons.play_arrow_rounded,
-                  label: 'فتح',
-                  color: SafiColors.gold,
-                  onTap: onOpen,
+              // فتح ومشاركة بيحتاجوا مسار حقيقي. لو المسار مش معروف (سجل قديم
+              // أو الملف اتمسح) مفيش زرار بيعمل حاجة فاضية — بنسيب المجلد
+              // والحذف بس.
+              if (item.savedPath?.isNotEmpty == true) ...[
+                Expanded(
+                  child: _Primary(
+                    icon: Icons.play_arrow_rounded,
+                    label: 'فتح',
+                    color: SafiColors.gold,
+                    onTap: onOpen,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              _Small(icon: Icons.ios_share_rounded, label: 'مشاركة', color: SafiColors.muted, onTap: onShare),
-              const SizedBox(width: 8),
+                const SizedBox(width: 8),
+                _Small(icon: Icons.ios_share_rounded, label: 'مشاركة', color: SafiColors.muted, onTap: onShare),
+                const SizedBox(width: 8),
+              ],
               _Small(icon: Icons.folder_open_rounded, label: 'المجلد', color: SafiColors.muted, onTap: onOpenFolder),
             ],
           ),
