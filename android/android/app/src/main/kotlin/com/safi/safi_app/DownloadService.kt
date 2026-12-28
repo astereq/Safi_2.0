@@ -67,10 +67,18 @@ class DownloadService : Service() {
         /// عملية خلصت: بتتشال من الحساب، ولو مفيش حاجة باقية الإشعار بيتقفل.
         fun forget(context: Context, jobId: String) {
             jobs.remove(jobId)
-            send(context, ACTION_UPDATE, jobId, 0, 0)
+            // آخر عملية خلصت: بنبعت إيقاف مرة واحدة من هنا. stop() بعدها بقت
+            // لا تعمل حاجة، عشان مايبقاش فيه استدعاءين startForegroundService
+            // ورا بعض على خدمة خلصت.
+            if (jobs.isEmpty()) {
+                send(context, ACTION_STOP, "", 0, 0)
+            } else {
+                send(context, ACTION_UPDATE, jobId, 0, 0)
+            }
         }
 
         fun stop(context: Context) {
+            if (jobs.isEmpty()) return
             jobs.clear()
             send(context, ACTION_STOP, "", 0, 0)
         }

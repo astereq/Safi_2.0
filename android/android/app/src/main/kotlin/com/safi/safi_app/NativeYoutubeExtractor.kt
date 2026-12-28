@@ -111,6 +111,19 @@ object NativeYoutubeExtractor {
     private fun suffixOf(format: MediaFormat?): String =
         format?.suffix?.lowercase() ?: ""
 
+    /// تقييم مدى سهولة دمج الستريم في mp4: H.264 جوه mp4 هو الأعلى.
+    private fun muxScore(video: VideoStream): Int {
+        val mp4 = suffixOf(video.format) == "mp4"
+        val codec = video.codec?.lowercase() ?: ""
+        return when {
+            mp4 && (codec.contains("avc") || codec.contains("h264")) -> 4
+            mp4 && codec.isEmpty() -> 3
+            mp4 && codec.contains("av01") -> 2
+            mp4 -> 2
+            else -> 1
+        }
+    }
+
     /// الرابط اللي يتحمّل بـRange هو رابط ميديا مباشر. الـmanifest بتاع HLS
     /// والبث المباشر مش ملف، والتحميل عليه بيرجع نص مش فيديو.
     private fun downloadable(stream: Stream, url: String?): Boolean {
@@ -135,25 +148,23 @@ object NativeYoutubeExtractor {
         val audioUrl = bestAudio?.content
 
         val byHeight = LinkedHashMap<Int, VideoStream>()
-        // mp4 الأول عند نفس الارتفاع: الدمج السريع بـMediaMuxer بيشتغل عليه
-        // على طول، وwebm محتاج إعادة ترميز أو بيفشل خالص.
+        // ترتيب الأفضلية عند نفس الارتفاع: mp4 بـH.264 أولًا، لأنه اللي
+        // MediaMuxer بيدمجه على طول وبيلعب في كل المشغّلات. بعده mp4 بـAV1
+        // (بيدمج بس ممكن مايتلعبش في مشغّل قديم)، وأخيرًا webm/vp9 اللي
+        // محتاج إعادة ترميز.
         for (video in info.videoStreams) {
             if (!downloadable(video, video.content)) continue
             val height = resolutionHeight(video.resolution)
             if (height <= 0) continue
             val current = byHeight[height]
-            val better = current == null ||
-                (suffixOf(video.format) == "mp4" && suffixOf(current.format) != "mp4")
-            if (better) byHeight[height] = video
+            if (current == null || muxScore(video) > muxScore(current)) byHeight[height] = video
         }
         for (video in info.videoOnlyStreams) {
             if (!downloadable(video, video.content)) continue
             val height = resolutionHeight(video.resolution)
             if (height <= 0) continue
             val current = byHeight[height]
-            val better = current == null ||
-                (suffixOf(video.format) == "mp4" && suffixOf(current.format) != "mp4")
-            if (better) byHeight[height] = video
+            if (current == null || muxScore(video) > muxScore(current)) byHeight[height] = video
         }
 
         val formats = mutableListOf<Map<String, Any?>>()

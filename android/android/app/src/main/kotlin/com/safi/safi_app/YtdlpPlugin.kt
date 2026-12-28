@@ -82,9 +82,6 @@ class YtdlpPlugin(
     @Volatile
     private var lastFfmpegLog: String = ""
 
-    /// مين اللي دمج فعلًا في آخر محاولة: MediaMuxer أو ffmpeg أو مفيش.
-    @Volatile
-    private var lastMuxer: String = ""
     // عملاء يوتيوب بالترتيب. الفاضي معناه إعدادات المكتبة الافتراضية، وبعده
     // عملاء تانية لحد ما واحد يرجع قايمة جودات كاملة بأحجامها.
     // قايمة عملاء واحدة بتتبعت للمحرك مرة واحدة، وهو بيجرّبها بالترتيب لوحده.
@@ -1933,20 +1930,27 @@ class YtdlpPlugin(
             return false
         }
         // لازم نقرا الناتج، وإلا الأنبوب بيتملي والعملية بتتعلّق، وكنا كمان
-        // مش شايفين سبب الفشل خالص.
+        // مش شايفين سبب الفشل خالص. القراءة على ثريد منفصل عشان مهلة
+        // waitFor تشتغل فعلًا لو ffmpeg علّق من غير ما يقفل مخرجه.
         val text = StringBuilder()
-        try {
-            process.inputStream.bufferedReader().use { reader ->
-                val buffer = CharArray(4096)
-                while (true) {
-                    val read = reader.read(buffer)
-                    if (read <= 0) break
-                    if (text.length < 4000) text.append(buffer, 0, read)
+        val reader = Thread {
+            try {
+                process.inputStream.bufferedReader().use { stream ->
+                    val buffer = CharArray(4096)
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read <= 0) break
+                        synchronized(text) {
+                            if (text.length < 4000) text.append(buffer, 0, read)
+                        }
+                    }
                 }
+            } catch (t: Throwable) {
+                // الناتج مش أساسي.
             }
-        } catch (t: Throwable) {
-            // الناتج مش أساسي.
         }
+        reader.isDaemon = true
+        reader.start()
         val finished = try {
             process.waitFor(240, java.util.concurrent.TimeUnit.SECONDS)
         } catch (t: Throwable) {
@@ -1962,26 +1966,51 @@ class YtdlpPlugin(
         } catch (t: Throwable) {
             -1
         }
-        lastFfmpegLog = "exit=" + code + " " + text.toString().replace("\n", " ").take(500)
+        try {
+            reader.join(1000)
+        } catch (t: Throwable) {
+            // خلاص.
+        }
+        val collected = synchronized(text) { text.toString() }
+        lastFfmpegLog = "exit=" + code + " " + collected.replace("\n", " ").take(500)
         return code == 0
     }
 
     /// دمج الصورة مع الصوت بنسخ مباشر من غير إعادة ترميز.
     /// mp4 الأول، ولو الكوديك مش مسموح في mp4 بنعمل mkv.
-    private fun muxParts(video: File, audio: File, out: File): File? {
+    private fun muxParts(
+        jobId: String,
+        video: File,
+        audio: File,
+        out: File,
+        note: (String) -> Unit,
+    ): File? {
         if (out.exists()) out.delete()
         // MediaMuxer الأول: بينسخ التراكين زي ما هما جوه أندرويد في ثواني،
         // ومش محتاج ملف ffmpeg تنفيذي. الأرشيف اللي بييجي مع المكتبة على
         // أندرويد ١٠+ مافيهوش usr/bin/ffmpeg، فدمج ffmpeg بيفشل دايمًا هنا.
-        if (FastMediaMuxer.muxMp4(video, audio, out)) {
-            lastMuxer = "MediaMuxer"
+        if (FastMediaMuxer.muxMp4(
+                video,
+                audio,
+                out,
+                isStopped = { stoppedJobs[jobId] != null },
+                onError = { reason -> note("direct: muxer error " + reason) },
+            )
+        ) {
+            directMuxers[jobId] = "MediaMuxer"
             return out
         }
-        val binary = ffmpegBinary() ?: run {
-            lastMuxer = "none"
+        // المستخدم ألغى أو وقف وهو في نص الدمج: مفيش فايدة نجرب ffmpeg على
+        // ملف نصه ناقص، وكان هيقعد يلف على الفاضي.
+        if (stoppedJobs[jobId] != null) {
+            directMuxers[jobId] = "none"
             return null
         }
-        lastMuxer = "ffmpeg"
+        val binary = ffmpegBinary() ?: run {
+            directMuxers[jobId] = "none"
+            return null
+        }
+        directMuxers[jobId] = "ffmpeg"
         val mp4 = runFfmpeg(
             listOf(
                 binary.absolutePath, "-y", "-loglevel", "error",
@@ -2002,6 +2031,12 @@ class YtdlpPlugin(
             )
         )
         if (ok && mkv.exists() && mkv.length() > 0L) return mkv
+        // محاولة mkv الفاشلة بتسيب ملف ناقص بياكل مساحة.
+        try {
+            mkv.delete()
+        } catch (t: Throwable) {
+            // خلاص.
+        }
         return null
     }
 
@@ -2021,22 +2056,24 @@ class YtdlpPlugin(
         return null
     }
 
+    /// سبب وقوف التنزيل المباشر، لكل مهمة لوحدها.
+    ///
+    /// كان متغير واحد على مستوى الكلاس، وفيه تنزيلين بيتنفذوا مع بعض: واحدة
+    /// بتفشل وتحط السبب، والتانية بتبدأ وتصفّره، فالأولى ترجع للمحرك وتنزّل
+    /// الفيديو تاني. المفتاح هنا رقم العملية.
+    private val directFailures = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /// مين اللي دمج فعلًا في آخر محاولة لكل مهمة: MediaMuxer أو ffmpeg أو مفيش.
+    private val directMuxers = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /// تنزيل مباشر من روابط InnerTube، من غير المحرك خالص.
     ///
     /// المحرك (بايثون + yt-dlp) مش قادر يخلص استخراج في وقته على أجهزة
     /// متوسطة، فمسار يوتيوب بقى من الروابط اللي InnerTube بيرجّعها: صورة
-    /// وصوت بـRange، وبعدين ffmpeg بينسخهم في ملف واحد من غير إعادة ترميز.
+    /// وصوت بـRange، وبعدين بيندمجوا في ملف واحد من غير إعادة ترميز.
     ///
     /// بيرجّع true لو التنزيل خلص واتنشر. أي فشل بيرجّع false، والمسار العادي
-    /// بيكمّل زي ما هو.
-    /// اتحاد التنزيل المباشر: لو الأجزاء نزلت كاملة والدمج فشل، ممنوع نرجع
-    /// للمحرك، لأن ده معناه تنزيل الفيديو تاني من الصفر على حساب باقة المستخدم.
-    @Volatile
-    private var directHardStop: Boolean = false
-
-    @Volatile
-    private var lastDirectError: String = ""
-
+    /// بيكمّل زي ما هو، إلا لو فيه سبب مسجّل في directFailures.
     private fun downloadDirect(
         jobId: String,
         staging: File,
@@ -2053,9 +2090,14 @@ class YtdlpPlugin(
         expectedBytes: Long?,
         note: (String) -> Unit,
     ): Boolean {
-        directHardStop = false
-        lastDirectError = ""
-        lastMuxer = ""
+        directFailures.remove(jobId)
+        directMuxers.remove(jobId)
+
+        /// وقوف مقصود من غير رجوع للمحرك، ومعاه سبب يبان للمستخدم.
+        fun hardFail(message: String): Boolean {
+            directFailures[jobId] = message
+            return false
+        }
         val ua = userAgent?.takeIf { it.isNotBlank() }
             ?: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US)"
         val startedAt = System.currentTimeMillis()
@@ -2199,6 +2241,9 @@ class YtdlpPlugin(
                             val length = connection.contentLengthLong
                             if (length > 0L) fileTotal = length
                         }
+                        // لو الفحص المسبق فشل، أول ملف بيحط الحجم الكلي بدل ما
+                        // الشريط يفضل صفر طول التنزيل.
+                        if (totalBytes <= 0L && fileTotal > 0L) totalBytes = fileTotal
                     }
                     val input = connection.inputStream
                     val output = java.io.FileOutputStream(dest, append)
@@ -2272,7 +2317,10 @@ class YtdlpPlugin(
                 val audioTotal = probeTotal(audioUrl)
                 if (audioTotal > 0L) sum += audioTotal
             }
-            if (sum > 0L) totalBytes = sum
+            // بنعتمد على المجموع بس لو حجم الفيديو معروف. لو الفيديو فشل
+            // وحجم الصوت نجح، الشريط هيعتبر الصوت هو الكل ويقفل بدري.
+            val trustworthy = videoTotal > 0L && (isAudio || audioUrl == null || sum > videoTotal)
+            if (sum > 0L && trustworthy) totalBytes = sum
         }
         note(
             "direct: start audio=" + (audioUrl?.take(60) ?: "none") +
@@ -2285,7 +2333,16 @@ class YtdlpPlugin(
             loaded += videoPart.length()
             report()
         } else if (!fetch(streamUrl, videoPart, resume)) {
-            note("direct: video failed")
+            if (stoppedJobs[jobId] != null) return false
+            note("direct: video failed at " + videoPart.length())
+            // النت قطع بعد ما سحب جزء كبير: الرجوع للمحرك معناه إعادة التنزيل
+            // من الصفر، فبنقف ونحتفظ بالملف عشان التكميل يكمّل من مكانه.
+            if (videoPart.length() > 1024L * 1024L) {
+                return hardFail(
+                    "النت قطع بعد ما نزل " + (videoPart.length() / (1024L * 1024L)) +
+                        " ميجا من الفيديو. جرّب تكمّل، هيكمّل من مكانه.",
+                )
+            }
             return false
         } else {
             try {
@@ -2304,7 +2361,11 @@ class YtdlpPlugin(
                 loaded += audioPart.length()
                 report()
             } else if (!fetch(audioUrl, audioPart, resume)) {
-                note("direct: audio failed")
+                if (stoppedJobs[jobId] != null) return false
+                note("direct: audio failed at " + audioPart.length())
+                if (videoDone.isFile || audioPart.length() > 1024L * 1024L) {
+                    return hardFail("النت قطع في الصوت. الفيديو نزل خلاص، والتكميل هيكمّل الصوت بس.")
+                }
                 return false
             } else {
                 try {
@@ -2317,16 +2378,15 @@ class YtdlpPlugin(
             lastStage = "merge"
             emit(mapOf("jobId" to jobId, "status" to "merging"))
             val out = File(staging, base + ".mp4")
-            val muxed = muxParts(videoPart, audioPart, out)
+            val muxed = muxParts(jobId, videoPart, audioPart, out, note)
             if (muxed == null) {
-                note("direct: mux failed")
+                note("direct: mux failed via " + (directMuxers[jobId] ?: "?"))
+                note("direct: ffmpeg log " + lastFfmpegLog)
                 // الجزئين نزلوا كاملين. الرجوع للمحرك هنا معناه تنزيل الفيديو
                 // تاني من الصفر، فبنقف ونقول السبب بدل ما ناكل باقة المستخدم.
-                directHardStop = true
-                lastDirectError = "الملفين نزلوا كاملين بس الدمج فشل."
-                return false
+                return hardFail("الفيديو والصوت نزلوا كاملين بس الدمج فشل. التفاصيل في التقرير.")
             }
-            note("direct: mux ok via " + lastMuxer)
+            note("direct: mux ok via " + (directMuxers[jobId] ?: "?"))
             finalFile = muxed
             try {
                 videoPart.delete()
@@ -2341,9 +2401,8 @@ class YtdlpPlugin(
             val converted = convertAudio(videoPart, mp3, audioQuality)
             if (converted == null) {
                 note("direct: mp3 convert failed")
-                directHardStop = true
-                lastDirectError = "الصوت نزل كامل بس التحويل لـMP3 فشل."
-                return false
+                note("direct: ffmpeg log " + lastFfmpegLog)
+                return hardFail("الصوت نزل كامل بس التحويل لـMP3 فشل. التفاصيل في التقرير.")
             }
             try {
                 videoPart.delete()
@@ -2515,8 +2574,9 @@ class YtdlpPlugin(
                 }
                 // الأجزاء خلصت والدمج فشل: مفيش رجوع للمحرك، ده تنزيل تاني
                 // لنفس الفيديو على حساب باقة المستخدم.
-                if (directHardStop) {
-                    directHardStop = false
+                val directFailure = directFailures.remove(jobId)
+                directMuxers.remove(jobId)
+                if (directFailure != null) {
                     lastProbeReport += "\ndirect: stopped before re-download"
                     activeJobs.remove(jobId)
                     DownloadService.forget(context, jobId)
@@ -2525,7 +2585,7 @@ class YtdlpPlugin(
                         mapOf(
                             "jobId" to jobId,
                             "status" to "error",
-                            "message" to lastDirectError.ifBlank { "الدمج فشل." },
+                            "message" to directFailure,
                             "stage" to lastStage,
                         )
                     )

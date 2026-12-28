@@ -11,43 +11,80 @@ import java.nio.ByteBuffer
 ///
 /// ليه مش ffmpeg: المكتبة بتفك أرشيف على أندرويد ١٠+ مافيهوش ملف ffmpeg
 /// تنفيذي خالص (usr/bin فاضي)، والملف الوحيد الموجود libffmpeg.so في مجلد
-/// مكتبات التطبيق، ومش بيتشغّل كعملية عادية على كل الأجهزة. النتيجة إن الدمج
-/// بـffmpeg بيفشل دايمًا على الجهاز ده.
+/// مكتبات التطبيق، ومش بيتشغّل كعملية عادية على كل الأجهزة.
 ///
 /// MediaMuxer بياخد تراك الصورة وتراك الصوت من الملفين زي ما هما وينسخهم في
 /// حاوية واحدة. مفيش فك ولا ترميز، فالوقت ثواني مش دقايق، والجودة زي ما هي.
 object FastMediaMuxer {
 
     /// بيرجّع true لو الملف اتعمل وبقى فيه بيانات.
-    fun muxMp4(video: File, audio: File, out: File): Boolean {
-        if (!video.isFile || video.length() <= 0L) return false
-        if (!audio.isFile || audio.length() <= 0L) return false
+    ///
+    /// [isStopped] بيتسأل بين كل عيّنة، عشان الإلغاء يوقف النسخ فورًا.
+    /// [onError] بياخد سبب أي فشل، عشان يبان في التقرير بدل ما يتبلع في صمت.
+    fun muxMp4(
+        video: File,
+        audio: File,
+        out: File,
+        isStopped: () -> Boolean = { false },
+        onError: (String) -> Unit = {},
+    ): Boolean {
+        if (!video.isFile || video.length() <= 0L) {
+            onError("video missing or empty")
+            return false
+        }
+        if (!audio.isFile || audio.length() <= 0L) {
+            onError("audio missing or empty")
+            return false
+        }
         if (out.exists()) out.delete()
         val videoExtractor = MediaExtractor()
         val audioExtractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         var started = false
+        var succeeded = false
         try {
             videoExtractor.setDataSource(video.absolutePath)
             audioExtractor.setDataSource(audio.absolutePath)
             val videoTrack = firstTrack(videoExtractor, "video/")
             val audioTrack = firstTrack(audioExtractor, "audio/")
-            if (videoTrack < 0 || audioTrack < 0) return false
+            if (videoTrack < 0 || audioTrack < 0) {
+                onError("no track: video=" + videoTrack + " audio=" + audioTrack)
+                return false
+            }
             val videoFormat = videoExtractor.getTrackFormat(videoTrack)
             val audioFormat = audioExtractor.getTrackFormat(audioTrack)
             muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val outVideo = muxer.addTrack(videoFormat)
             val outAudio = muxer.addTrack(audioFormat)
+            // الفيديوهات الرأسية (Shorts) بتشيل الدوران في التراك نفسه، ومن غير
+            // نقله للحاوية الملف بيطلع مايل.
+            if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                try {
+                    muxer.setOrientationHint(videoFormat.getInteger(MediaFormat.KEY_ROTATION))
+                } catch (t: Throwable) {
+                    // مش أساسي.
+                }
+            }
             muxer.start()
             started = true
-            copyTrack(videoExtractor, videoTrack, muxer, outVideo)
-            copyTrack(audioExtractor, audioTrack, muxer, outAudio)
+            val completed = interleave(
+                videoExtractor, videoTrack, outVideo,
+                audioExtractor, audioTrack, outAudio,
+                muxer, isStopped,
+            )
+            if (!completed) {
+                onError("stopped")
+                return false
+            }
             muxer.stop()
             started = false
             muxer.release()
             muxer = null
-            return out.isFile && out.length() > 0L
+            succeeded = out.isFile && out.length() > 0L
+            if (!succeeded) onError("empty output")
+            return succeeded
         } catch (t: Throwable) {
+            onError(t.javaClass.simpleName + ": " + (t.message ?: ""))
             return false
         } finally {
             if (started) {
@@ -72,7 +109,8 @@ object FastMediaMuxer {
             } catch (t: Throwable) {
                 // خلاص.
             }
-            if (!out.isFile || out.length() <= 0L) {
+            // ملف ناقص بيفضل ياكل مساحة لو مااتمسحش، حتى لو فيه بيانات.
+            if (!succeeded) {
                 try {
                     out.delete()
                 } catch (t: Throwable) {
@@ -94,31 +132,84 @@ object FastMediaMuxer {
         return -1
     }
 
-    private fun copyTrack(extractor: MediaExtractor, track: Int, muxer: MediaMuxer, outTrack: Int) {
-        extractor.selectTrack(track)
-        val format = extractor.getTrackFormat(track)
+    /// نسخ التراكين بالتناوب حسب التوقيت. نسخ الفيديو كله وبعده الصوت كله
+    /// بيخلي MPEG4Writer يلف الملف في الآخر، وده اللي بيخلي الدمج بطيء على
+    /// الملفات الكبيرة.
+    private fun interleave(
+        videoExtractor: MediaExtractor,
+        videoTrack: Int,
+        outVideo: Int,
+        audioExtractor: MediaExtractor,
+        audioTrack: Int,
+        outAudio: Int,
+        muxer: MediaMuxer,
+        isStopped: () -> Boolean,
+    ): Boolean {
+        videoExtractor.selectTrack(videoTrack)
+        audioExtractor.selectTrack(audioTrack)
+        val videoBuffer = allocate(videoExtractor.getTrackFormat(videoTrack))
+        val audioBuffer = allocate(audioExtractor.getTrackFormat(audioTrack))
+        val videoInfo = MediaCodec.BufferInfo()
+        val audioInfo = MediaCodec.BufferInfo()
+        var hasVideo = readSample(videoExtractor, videoBuffer, videoInfo)
+        var hasAudio = readSample(audioExtractor, audioBuffer, audioInfo)
+        try {
+            while (hasVideo || hasAudio) {
+                if (isStopped()) return false
+                val takeVideo = hasVideo &&
+                    (!hasAudio || videoInfo.presentationTimeUs <= audioInfo.presentationTimeUs)
+                if (takeVideo) {
+                    muxer.writeSampleData(outVideo, videoBuffer, videoInfo)
+                    hasVideo = videoExtractor.advance() &&
+                        readSample(videoExtractor, videoBuffer, videoInfo)
+                } else {
+                    muxer.writeSampleData(outAudio, audioBuffer, audioInfo)
+                    hasAudio = audioExtractor.advance() &&
+                        readSample(audioExtractor, audioBuffer, audioInfo)
+                }
+            }
+            return true
+        } finally {
+            try {
+                videoExtractor.unselectTrack(videoTrack)
+            } catch (t: Throwable) {
+                // خلاص.
+            }
+            try {
+                audioExtractor.unselectTrack(audioTrack)
+            } catch (t: Throwable) {
+                // خلاص.
+            }
+        }
+    }
+
+    private fun allocate(format: MediaFormat): ByteBuffer {
         val declared = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
             format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
         } else {
             0
         }
-        val size = declared.coerceAtLeast(1024 * 1024)
-        val buffer = ByteBuffer.allocateDirect(size)
-        val info = MediaCodec.BufferInfo()
-        while (true) {
-            val read = extractor.readSampleData(buffer, 0)
-            if (read < 0) break
-            info.offset = 0
-            info.size = read
-            info.presentationTimeUs = extractor.sampleTime
-            info.flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
-                MediaCodec.BUFFER_FLAG_KEY_FRAME
-            } else {
-                0
-            }
-            muxer.writeSampleData(outTrack, buffer, info)
-            if (!extractor.advance()) break
+        return ByteBuffer.allocateDirect(declared.coerceIn(2 * 1024 * 1024, 8 * 1024 * 1024))
+    }
+
+    private fun readSample(
+        extractor: MediaExtractor,
+        buffer: ByteBuffer,
+        info: MediaCodec.BufferInfo,
+    ): Boolean {
+        buffer.clear()
+        val read = extractor.readSampleData(buffer, 0)
+        if (read < 0) return false
+        val time = extractor.sampleTime
+        if (time < 0L) return false
+        info.offset = 0
+        info.size = read
+        info.presentationTimeUs = time
+        info.flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+            MediaCodec.BUFFER_FLAG_KEY_FRAME
+        } else {
+            0
         }
-        extractor.unselectTrack(track)
+        return true
     }
 }
