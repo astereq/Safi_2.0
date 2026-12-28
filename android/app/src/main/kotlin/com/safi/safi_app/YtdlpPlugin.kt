@@ -1270,8 +1270,27 @@ class YtdlpPlugin(
         }
         worker.execute {
             try {
-                ensureInit()
-                val resolved = try {
+                // المسار السريع الأول: طلب واحد على InnerTube بيرجّع الجودات
+                // وأحجامها في أقل من نص ثانية. الكاش بيتشيّك قبل أي حاجة،
+                // فالتكرار بيرجع فورًا. أي فشل بيرجّعنا للمحرك العادي.
+                val fastStart = System.currentTimeMillis()
+                val fast = cached(target) ?: try {
+                    FastYt.resolve(target)?.also { remember(target, it) }
+                } catch (error: Throwable) {
+                    lastProbeReport = "fastYt failed: " + error.javaClass.simpleName + ": " +
+                        (error.message ?: "").take(2000)
+                    null
+                }
+                val resolved = if (fast != null) {
+                    // تقرير واضح في شاشة الأدمن: من فين جت البيانات وكام
+                    // مللي ثانية. probeTimings هو اللي الشاشة بتقراه.
+                    probeTimings = fast.second + "=" +
+                        (System.currentTimeMillis() - fastStart) + "ms"
+                    lastProbeReport = "probe via " + fast.second +
+                        " formats=" + (fast.first.optJSONArray("formats")?.length() ?: 0)
+                    fast
+                } else try {
+                    ensureInit()
                     resolveFast(target)
                 } catch (error: Throwable) {
                     lastProbeReport = "resolve failed: " + error.javaClass.simpleName + ": " +
@@ -1303,6 +1322,9 @@ class YtdlpPlugin(
                         val captionTarget = finalUrl
                         Thread {
                             try {
+                                // المسار السريع مابيشغّلش المحرك، فلازم نضمن
+                                // إنه متظبّط قبل ما نطلب منه الترجمة.
+                                ensureInit()
                                 val captionRoot = dumpJson(captionTarget, "web", attempts = 1)
                                 val tracks = subtitleTracksFrom(captionRoot)
                                 // بنبعت الرد دايمًا، حتى لو فاضي: ده اللي
